@@ -8,7 +8,6 @@ import com.ledgerwallet.ledger.service.DepositCommand;
 import com.ledgerwallet.ledger.service.TransferService;
 import com.ledgerwallet.ledger.support.OwnDatabaseTestBase;
 import java.sql.Connection;
-import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Duration;
@@ -49,9 +48,8 @@ class ReconciliationScheduleIT extends OwnDatabaseTestBase {
   }
 
   private static void addBehindTheLedgersBack(UUID account, long amount) throws SQLException {
-    try (Connection owner =
-            DriverManager.getConnection(databaseUrl, "ledger_owner", OWNER_PASSWORD);
-        Statement sql = owner.createStatement()) {
+    try (Connection superuser = superuserConnection();
+        Statement sql = superuser.createStatement()) {
       sql.execute("SET session_replication_role = replica"); // no triggers
       sql.execute(
           "UPDATE account_balances SET balance_minor = balance_minor + %d WHERE account_id = '%s'"

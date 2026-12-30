@@ -44,6 +44,7 @@ class EntryController {
       value = ErrorCode.FORBIDDEN,
       stored = {
         Code.ENTRY_NOT_FOUND,
+        Code.OWN_ENTRY_REVERSAL,
         Code.ENTRY_NOT_REVERSIBLE,
         Code.ALREADY_REVERSED,
         Code.ALREADY_REFUNDED,

@@ -1,13 +1,30 @@
 spring:
   application:
     name: ledger-backend
+  threads:
+    virtual:
+      # Each request gets its own cheap thread. With the usual 200 shared ones, 200 clients that
+      # send their body very slowly would leave none for anyone else. Requests for the database
+      # still take turns: its pool has 10 connections, and nobody waits longer than 3 seconds.
+      enabled: true
   datasource:
     # The application connects as a role that cannot change the schema or rewrite posted entries.
     url: jdbc:postgresql://localhost:${LEDGER_DB_PORT:55432}/${LEDGER_DB_NAME:ledger}
     username: ledger_app
     password: ${LEDGER_APP_PASSWORD}
+    # What happens when the database stops answering: the caller gets a 503 within these limits and
+    # can retry with the same key. A lost answer never means that the payment was refused.
     hikari:
+      # Milliseconds to wait for a free connection. Also what limits the queue when many requests
+      # arrive at once, because there are only 10 connections.
+      connection-timeout: 3000
+      # Milliseconds to check that a connection which has been idle still works.
+      validation-timeout: 2000
       data-source-properties:
+        # Seconds to wait for any one answer. It must be longer than ledger.lock-timeout (5s), or a
+        # request that is only waiting its turn would be cut off. Reconciliation sets its own limit.
+        # Migrations use another connection, without a limit: a slow one must be left to finish.
+        socketTimeout: 15
         # Otherwise a failed constraint puts the whole row, ids and balance, in the exception.
         logServerErrorDetail: "false"
   flyway:

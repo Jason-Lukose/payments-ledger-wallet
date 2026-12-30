@@ -177,7 +177,7 @@ class ConflictRetryIT extends ServiceTestBase {
    */
   private Future<MoneyResult> transferAgainstDeadlock(TransferService service) throws Exception {
     try (ExecutorService thread = Executors.newSingleThreadExecutor();
-        Connection outside = ownerConnection();
+        Connection outside = superuserConnection(); // may set deadlock_timeout
         Statement settings = outside.createStatement()) {
       outside.setAutoCommit(false);
       // PostgreSQL aborts whichever waiter checks for a deadlock first. The service checks after

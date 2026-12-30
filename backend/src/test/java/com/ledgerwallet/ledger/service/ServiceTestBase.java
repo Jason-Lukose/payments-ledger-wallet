@@ -58,9 +58,10 @@ abstract class ServiceTestBase extends PostgresTestBase {
   /** Waits until PostgreSQL reports a backend stuck behind another one while running this SQL. */
   static void awaitBlocked(String sqlFragment) throws SQLException, InterruptedException {
     long deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos();
-    try (Connection owner = ownerConnection();
+    // Other roles are not shown what a connection is running.
+    try (Connection superuser = superuserConnection();
         PreparedStatement blocked =
-            owner.prepareStatement(
+            superuser.prepareStatement(
                 "SELECT 1 FROM pg_stat_activity"
                     + " WHERE cardinality(pg_blocking_pids(pid)) > 0 AND position(? in query) > 0")) {
       blocked.setString(1, sqlFragment);

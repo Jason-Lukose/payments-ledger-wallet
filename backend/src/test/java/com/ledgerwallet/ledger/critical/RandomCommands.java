@@ -100,6 +100,12 @@ final class RandomCommands {
         callerFor(payer), key(), payer, payee, inCurrencyOf(payer, amount));
   }
 
+  /** One cent, always from the same account to the same person. */
+  CreateHoldCommand smallHold() {
+    return new CreateHoldCommand(
+        alice, key(), accounts.get(0), accounts.get(2), new Money(1, "USD"));
+  }
+
   CaptureHoldCommand capture() {
     Hold hold = aimedHold();
     Money amount = inCurrencyOf(hold.payee, amountUpTo(hold.amount.minorUnits()));

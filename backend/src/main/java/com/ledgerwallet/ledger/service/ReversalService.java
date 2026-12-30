@@ -23,9 +23,9 @@ import org.springframework.stereotype.Service;
  * <p>A transfer and its fee are two entries, reversed separately. Reversing a capture leaves the
  * hold CAPTURED: the capture did happen, and the money goes back as ordinary available balance.
  *
- * <p><b>There is no permission check here:</b> any caller can reverse any entry. The API allows
- * only operators to reach it, with the rule for {@code /v1/entries/**} in {@code
- * SecurityConfiguration}.
+ * <p>Nobody can reverse an entry of their own account, or an operator could pay someone and take
+ * the money back. <b>Nothing here checks that the caller is an operator.</b> The API does, with the
+ * rule for {@code /v1/entries/**} in {@code SecurityConfiguration}.
  */
 @Service
 public class ReversalService {
@@ -46,10 +46,10 @@ public class ReversalService {
         command.idempotencyKey(),
         "REVERSAL",
         List.of(command.callerId().toString(), command.entryId().toString()),
-        () -> reverseLocked(command.entryId()));
+        () -> reverseLocked(command.callerId(), command.entryId()));
   }
 
-  private MoneyResult reverseLocked(UUID entryId) {
+  private MoneyResult reverseLocked(UUID callerId, UUID entryId) {
     // Reading before locking is safe: a posted entry and its postings never change.
     List<Posting> postings = postingsOf(entryId);
     if (postings.isEmpty()) {
@@ -58,6 +58,9 @@ public class ReversalService {
     Map<UUID, LockedAccount> accounts =
         ledger.lock(postings.stream().map(Posting::accountId).toList());
 
+    if (accounts.values().stream().anyMatch(account -> callerId.equals(account.ownerId()))) {
+      return new Rejected(Code.OWN_ENTRY_REVERSAL);
+    }
     EntryType type = typeOf(entryId);
     if (!type.isReversible()) {
       return new Rejected(Code.ENTRY_NOT_REVERSIBLE);

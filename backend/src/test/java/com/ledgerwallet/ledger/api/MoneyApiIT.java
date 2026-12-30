@@ -284,6 +284,29 @@ class MoneyApiIT extends WalletTestBase {
   }
 
   @Test
+  void anOperatorCannotTakeBackTheirOwnPayment() {
+    User olivia = newOperator();
+    ok(post(olivia, "/v1/deposits", newKey(), amount(100)));
+    ok(post(olivia, "/v1/transfers", newKey(), payment(bob, 90)));
+    String path = "/v1/entries/" + latestEntry(olivia) + "/reversal";
+
+    refused(post(olivia, path, newKey(), null), 422, "OWN_ENTRY_REVERSAL");
+
+    assertBalance(olivia, 10, 0);
+    assertBalance(bob, 90, 0);
+  }
+
+  @Test
+  void theEleventhActiveHoldForOnePersonIsRefused() {
+    for (int i = 0; i < 10; i++) {
+      hold(1);
+    }
+
+    refused(post(alice, "/v1/holds", newKey(), payment(bob, 1)), 422, "TOO_MANY_HOLDS");
+    assertBalance(alice, 500, 10);
+  }
+
+  @Test
   void onlyAnOperatorCanReverse() {
     transfer(100);
 

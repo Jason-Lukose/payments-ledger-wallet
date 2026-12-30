@@ -25,6 +25,10 @@ public final class MoneyErrors {
       case ENTRY_NOT_REVERSIBLE -> refused(code, "This entry cannot be reversed.");
       case REVERSAL_INSUFFICIENT_FUNDS ->
           refused(code, "An account that must give money back no longer has enough.");
+      case OWN_ENTRY_REVERSAL ->
+          refused(code, "This entry involves your own account. Another operator must reverse it.");
+      case TOO_MANY_HOLDS ->
+          refused(code, "You already have the most active holds allowed for this person.");
       case HOLD_NOT_ACTIVE -> refused(code, "This hold was already captured or released.");
       case HOLD_EXPIRED -> refused(code, "This hold has expired.");
       case CAPTURE_EXCEEDS_HOLD -> refused(code, "This is more than the amount held.");

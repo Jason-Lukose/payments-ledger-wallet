@@ -3,6 +3,8 @@
 include .env.example
 -include .env
 export
+# The API runs from here and would inherit these. Docker Compose reads them from .env by itself.
+unexport LEDGER_SUPERUSER_PASSWORD KEYCLOAK_ADMIN_PASSWORD
 
 # Use a Java 25 JDK even when the default `java` is older. Override with JAVA_HOME=...
 BREW_JDK := /opt/homebrew/opt/openjdk@25/libexec/openjdk.jdk/Contents/Home
@@ -38,6 +40,7 @@ build: ## Compile and package, without tests
 run: setup ## Start PostgreSQL, Keycloak and the API; Ctrl-C stops the API
 	@bash scripts/check-ports.sh
 	docker compose up -d --wait
+	@bash scripts/check-database-roles.sh
 	cd backend && ./mvnw -B -ntp -q package -DskipTests
 	@echo
 	@echo "Starting the API on http://127.0.0.1:$(LEDGER_API_PORT). It is ready at the line \"Started LedgerApplication\"."

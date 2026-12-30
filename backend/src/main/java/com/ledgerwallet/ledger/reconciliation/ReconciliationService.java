@@ -6,14 +6,17 @@ import com.ledgerwallet.ledger.reconciliation.ReconciliationReport.RuleViolation
 import com.ledgerwallet.ledger.reconciliation.ReconciliationReport.UnbalancedEntry;
 import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
 import javax.sql.DataSource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.support.JdbcTransactionManager;
 import org.springframework.stereotype.Service;
@@ -99,11 +102,17 @@ public class ReconciliationService {
        ORDER BY e.id
       """;
 
+  // Reading the whole ledger may take longer than the 15 seconds that a request may wait for the
+  // database. Still a limit, so that a database that hangs can't stop all later runs.
+  private static final Duration LONGEST_QUERY = Duration.ofMinutes(10);
+
+  private final JdbcTemplate template;
   private final JdbcClient jdbc;
   private final TransactionTemplate snapshot;
 
   public ReconciliationService(DataSource dataSource) {
-    this.jdbc = JdbcClient.create(dataSource);
+    this.template = new JdbcTemplate(dataSource);
+    this.jdbc = JdbcClient.create(template);
     this.snapshot = new TransactionTemplate(new JdbcTransactionManager(dataSource));
     // Every query in the run sees the database as it was at the first one, while transfers go on.
     snapshot.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
@@ -136,6 +145,7 @@ public class ReconciliationService {
   }
 
   private ReconciliationReport readReport() {
+    allowLongQueries();
     List<CurrencyDifference> currencies =
         jdbc.sql(CURRENCY_DIFFERENCES)
             .query((row, n) ->
@@ -164,6 +174,14 @@ public class ReconciliationService {
         currencies,
         unbalanced,
         violations);
+  }
+
+  /** On this transaction's connection only. The pool puts the usual limit back afterwards. */
+  private void allowLongQueries() {
+    template.execute((Connection connection) -> {
+      connection.setNetworkTimeout(Runnable::run, (int) LONGEST_QUERY.toMillis());
+      return null;
+    });
   }
 
   private List<BalanceDifference> balanceDifferences(String sql) {

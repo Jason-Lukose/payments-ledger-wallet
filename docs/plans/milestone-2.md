@@ -1,6 +1,6 @@
 # Plan: Milestone 2, Secure API
 
-**Status: approved on 2026-12-29, including B1 to B8. In progress.**
+**Status: approved on 2026-12-29, including B1 to B8. Built by 2026-12-30.**
 
 **Goal:** a signed-in user can use the ledger over HTTP, can only touch their own money, and gets clear
 errors. The ledger gains holds, refunds and fees.
@@ -18,6 +18,13 @@ Monthly statements (L-07, a SHOULD) are proposed for Milestone 4.
 | Who refunds | The recipient of the original transfer. Partial refunds are allowed, up to the original amount. |
 | How a sender names a recipient | Exact username, which returns a display name to confirm |
 | Where users come from | Demo users imported into Keycloak. A USD wallet is created at first sign-in. |
+
+Decided during the build, after the security review:
+
+| Question | Decision |
+|---|---|
+| Can an operator reverse an entry of their own account? | No. Someone else has to. |
+| How many holds can one payer have for the same payee? | 10 active at a time. |
 
 ## Assumptions to confirm
 

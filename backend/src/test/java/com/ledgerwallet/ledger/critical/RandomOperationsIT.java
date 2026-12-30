@@ -18,7 +18,6 @@ import com.ledgerwallet.ledger.service.TransfersWithFee;
 import com.ledgerwallet.ledger.support.OverdueHolds;
 import com.ledgerwallet.ledger.support.OwnDatabaseTestBase;
 import java.sql.Connection;
-import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -84,9 +83,8 @@ class RandomOperationsIT extends OwnDatabaseTestBase {
       addSeeds(seeds, baseSeed, RANDOM_SEQUENCES);
     }
 
-    try (Connection owner =
-        DriverManager.getConnection(databaseUrl, "ledger_owner", OWNER_PASSWORD)) {
-      RandomSequence.Ledger ledger = ledger(owner);
+    try (Connection superuser = superuserConnection()) {
+      RandomSequence.Ledger ledger = ledger(superuser);
       List<RandomSequence> sequences =
           seeds.stream().map(seed -> new RandomSequence(seed, ledger, tally)).toList();
       long start = System.nanoTime();
@@ -112,8 +110,8 @@ class RandomOperationsIT extends OwnDatabaseTestBase {
     }
   }
 
-  // The owner's connection is used only by sequences that make holds overdue, so by one thread.
-  private RandomSequence.Ledger ledger(Connection owner) {
+  // The superuser's connection is used only by sequences that make holds overdue, so by one thread.
+  private RandomSequence.Ledger ledger(Connection superuser) {
     return new RandomSequence.Ledger(
         accountService,
         transferService,
@@ -124,7 +122,7 @@ class RandomOperationsIT extends OwnDatabaseTestBase {
         refundService,
         hold -> {
           try {
-            OverdueHolds.backdate(owner, hold);
+            OverdueHolds.backdate(superuser, hold);
           } catch (SQLException e) {
             throw new IllegalStateException(e);
           }
