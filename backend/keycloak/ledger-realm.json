@@ -16,8 +16,7 @@
   "waitIncrementSeconds": 60,
   "maxFailureWaitSeconds": 900,
   "maxDeltaTimeSeconds": 43200,
-  "quickLoginCheckMilliSeconds": 1000,
-  "minimumQuickLoginWaitSeconds": 60,
+  "quickLoginCheckMilliSeconds": 0,
 
   "accessTokenLifespan": 300,
   "accessCodeLifespan": 60,

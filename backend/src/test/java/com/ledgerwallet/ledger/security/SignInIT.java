@@ -186,11 +186,35 @@ class SignInIT {
   void aWrongPasswordIsRefused() {
     Page loginPage = wallet.open(WalletSignIn.authorizationRequest(Pkce.create()));
 
-    // Bob, and once: a second failure within a second would lock the account for a minute.
     Page result = wallet.submitLogin(loginPage, DemoUser.BOB.username(), "not-the-password");
     assertThat(result.status()).isEqualTo(200);
     assertThat(result.location()).isNull();
     assertThat(result.body()).contains("Invalid username or password.");
+  }
+
+  /**
+   * Anyone who knows a username can type wrong passwords for it. A couple of quick ones must not
+   * lock the owner out, but many must, or the password could be guessed.
+   */
+  @Test
+  void onlyManyWrongPasswordsLockTheRightOneOut() {
+    enterPasswordForLockedOutUser("wrong");
+    enterPasswordForLockedOutUser("wrong");
+    assertThat(enterPasswordForLockedOutUser(TestKeycloak.LOCKED_OUT_PASSWORD)).isTrue();
+
+    // Twice the limit of 5, in case Keycloak is still counting when the last one is sent.
+    for (int i = 0; i < 10; i++) {
+      assertThat(enterPasswordForLockedOutUser("wrong")).isFalse();
+    }
+    assertThat(enterPasswordForLockedOutUser(TestKeycloak.LOCKED_OUT_PASSWORD)).isFalse();
+  }
+
+  private boolean enterPasswordForLockedOutUser(String password) {
+    Page loginPage = wallet.open(WalletSignIn.authorizationRequest(Pkce.create()));
+    return wallet
+        .submitLogin(loginPage, TestKeycloak.LOCKED_OUT, password)
+        .callbackParameters()
+        .containsKey("code");
   }
 
   @Test
