@@ -1,6 +1,6 @@
 # Plan: Milestone 1, Ledger core
 
-**Status: waiting for approval. No code has been written.**
+**Status: built on 2026-12-29.** Results are in [docs/results/milestone-1](docs/results/milestone-1).
 
 **Goal:** a Java ledger on real PostgreSQL that can deposit, transfer, and reverse test money, and is
 proven correct under duplicate requests, races, and crashes.
@@ -35,6 +35,7 @@ Approving this plan approves these. Say which ones to change.
 | A7 | A reversal corrects a mistake: full amount, once per entry, and can't itself be reversed. A refund (Milestone 2) is a business action and may be partial, up to the original amount. | L-06 lists both but doesn't define the difference. |
 | A8 | Holds (Milestone 2) live in their own table, not the journal. Available = posted − active holds. Capture posts the entry; a partial capture releases the rest. | The journal then contains only money that really moved. |
 | A9 | Fees (Milestone 2) are a separate `FEE` entry in the same database transaction, zero by default, paid by the sender. | Follows L-01 literally and keeps refunds simple. |
+| A10 | A reversal is an operator action, because it corrects a mistake. Nothing exposes it yet; Milestone 2 must restrict it to an operator role. | Found while building: L-06 doesn't say who may reverse. |
 
 ## Verified tools (checked 2026-12-29)
 

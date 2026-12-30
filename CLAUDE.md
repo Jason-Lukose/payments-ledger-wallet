@@ -6,7 +6,7 @@ double-entry ledger and a SwiftUI wallet. It makes sure a payment happens exactl
 always right, and suspicious transfers are stopped before money moves.
 
 ## Current status
-Milestone: 1 (Ledger core), built; final acceptance check in progress.
+Milestone: 1 (Ledger core), complete on 2026-12-29. Evidence: `docs/results/milestone-1/acceptance.md`.
 Done: schema and database rules, deposit, transfer, reversal, idempotency, conflict retries,
 reconciliation, the six critical tests, `make run` demo, CI.
 Next: Milestone 2 (Secure API), after approval. It must restrict reversals to an operator role.
