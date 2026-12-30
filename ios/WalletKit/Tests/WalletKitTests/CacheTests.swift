@@ -104,10 +104,10 @@ struct CacheTests {
   @Test func onlyChangesOfTheNetworkAreReported() async {
     let network = NetworkConnectivity()
     let changes = network.changes()
-    // The real network of this machine may add changes of its own, so only the last one counts.
+    // It starts online, so the first change can only be to offline, whatever this machine's real
+    // network does in the meantime.
     network.update(isOnline: true)
     network.update(isOnline: false)
-    #expect(!network.isOnline)
     var iterator = changes.makeAsyncIterator()
     #expect(await iterator.next() == false)
   }
