@@ -1,0 +1,20 @@
+# Private planning material: never publish
+PROJECT_REQUIREMENTS.md
+
+# Local secrets
+.env
+.env.*
+!.env.example
+
+# Build output
+target/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+
+# Editors and OS
+.DS_Store
+.idea/
+.vscode/
+*.iml
+.claude/

@@ -1,0 +1,16 @@
+spring:
+  application:
+    name: ledger-backend
+  main:
+    # No HTTP until sign-in exists (Milestone 2), so no unauthenticated money endpoint ever runs.
+    web-application-type: none
+  datasource:
+    # The application connects as a role that cannot change the schema or rewrite posted entries.
+    url: jdbc:postgresql://localhost:${LEDGER_DB_PORT:55432}/${LEDGER_DB_NAME:ledger}
+    username: ledger_app
+    password: ${LEDGER_APP_PASSWORD}
+  flyway:
+    # Migrations run as the schema owner, over a separate connection.
+    url: ${spring.datasource.url}
+    user: ledger_owner
+    password: ${LEDGER_OWNER_PASSWORD}
