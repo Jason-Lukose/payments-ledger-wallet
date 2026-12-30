@@ -1,0 +1,186 @@
+{
+  "realm": "ledger",
+  "displayName": "Test-money wallet",
+  "enabled": true,
+  "sslRequired": "external",
+
+  "registrationAllowed": false,
+  "resetPasswordAllowed": false,
+  "loginWithEmailAllowed": false,
+  "editUsernameAllowed": false,
+  "rememberMe": false,
+
+  "bruteForceProtected": true,
+  "permanentLockout": false,
+  "failureFactor": 5,
+  "waitIncrementSeconds": 60,
+  "maxFailureWaitSeconds": 900,
+  "maxDeltaTimeSeconds": 43200,
+  "quickLoginCheckMilliSeconds": 1000,
+  "minimumQuickLoginWaitSeconds": 60,
+
+  "accessTokenLifespan": 300,
+  "accessCodeLifespan": 60,
+  "ssoSessionIdleTimeout": 1800,
+  "ssoSessionMaxLifespan": 28800,
+  "revokeRefreshToken": true,
+  "refreshTokenMaxReuse": 0,
+
+  "roles": {
+    "realm": [
+      {
+        "name": "operator",
+        "description": "May reverse posted entries"
+      }
+    ]
+  },
+
+  "clients": [
+    {
+      "clientId": "ledger-wallet",
+      "name": "Wallet app",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "consentRequired": false,
+      "redirectUris": [
+        "com.ledgerwallet.app:/oauth/callback",
+        "http://127.0.0.1:58090/callback"
+      ],
+      "webOrigins": [],
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      },
+      "fullScopeAllowed": false,
+      "defaultClientScopes": ["basic"],
+      "optionalClientScopes": [],
+      "protocolMappers": [
+        {
+          "name": "audience: ledger-api",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "ledger-api",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        },
+        {
+          "name": "username",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "config": {
+            "user.attribute": "username",
+            "claim.name": "preferred_username",
+            "jsonType.label": "String",
+            "access.token.claim": "true",
+            "id.token.claim": "true",
+            "userinfo.token.claim": "true",
+            "introspection.token.claim": "true"
+          }
+        },
+        {
+          "name": "display name",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-full-name-mapper",
+          "config": {
+            "access.token.claim": "true",
+            "id.token.claim": "true",
+            "userinfo.token.claim": "true",
+            "introspection.token.claim": "true"
+          }
+        },
+        {
+          "name": "realm roles",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-realm-role-mapper",
+          "config": {
+            "claim.name": "realm_access.roles",
+            "jsonType.label": "String",
+            "multivalued": "true",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "account",
+      "description": "Built-in page where users edit their own name. Senders rely on it, so off.",
+      "enabled": false,
+      "publicClient": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": ["/realms/ledger/account/*"]
+    },
+    {
+      "clientId": "account-console",
+      "description": "Built-in page where users edit their own name. Senders rely on it, so off.",
+      "enabled": false,
+      "publicClient": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": ["/realms/ledger/account/*"]
+    },
+    {
+      "clientId": "admin-cli",
+      "description": "Built in, and allows password sign-in by default. Not used in this realm, so off.",
+      "enabled": false,
+      "publicClient": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false
+    }
+  ],
+  "scopeMappings": [
+    {
+      "client": "ledger-wallet",
+      "roles": ["operator"]
+    }
+  ],
+
+  "users": [
+    {
+      "id": "a11ce000-0000-4000-8000-000000000001",
+      "username": "alice",
+      "firstName": "Alice",
+      "lastName": "Example",
+      "email": "alice@ledger.test",
+      "emailVerified": true,
+      "enabled": true,
+      "credentials": [
+        { "type": "password", "value": "${DEMO_ALICE_PASSWORD}", "temporary": false }
+      ]
+    },
+    {
+      "id": "b0b00000-0000-4000-8000-000000000002",
+      "username": "bob",
+      "firstName": "Bob",
+      "lastName": "Example",
+      "email": "bob@ledger.test",
+      "emailVerified": true,
+      "enabled": true,
+      "credentials": [
+        { "type": "password", "value": "${DEMO_BOB_PASSWORD}", "temporary": false }
+      ]
+    },
+    {
+      "id": "0114a000-0000-4000-8000-000000000003",
+      "username": "olivia",
+      "firstName": "Olivia",
+      "lastName": "Example",
+      "email": "olivia@ledger.test",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["operator"],
+      "credentials": [
+        { "type": "password", "value": "${DEMO_OLIVIA_PASSWORD}", "temporary": false }
+      ]
+    }
+  ]
+}

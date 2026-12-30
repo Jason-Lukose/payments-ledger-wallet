@@ -25,7 +25,7 @@ class SchemaIT extends PostgresTestBase {
     assertThat(
             query(
                 "SELECT version FROM flyway_schema_history WHERE success ORDER BY installed_rank"))
-        .containsExactly("1", "2");
+        .containsExactly("1", "2", "3", "4");
     assertThat(
             query(
                 """
@@ -36,22 +36,27 @@ class SchemaIT extends PostgresTestBase {
         .containsExactly(
             "account_balances",
             "accounts",
+            "holds",
             "idempotency_keys",
             "journal_entries",
             "postings",
+            "profiles",
+            "refunds",
+            "transfer_fees",
             "transfers");
   }
 
   @Test
-  void testFundingAccountIsSeededWithABalanceRow() throws SQLException {
+  void systemAccountsAreSeededWithABalanceRow() throws SQLException {
     assertThat(
             query(
                 """
-                SELECT a.kind || ' ' || a.currency || ' ' || b.allow_negative
+                SELECT a.code || ' ' || a.currency || ' ' || b.allow_negative
                   FROM accounts a JOIN account_balances b ON b.account_id = a.id
-                 WHERE a.code = 'TEST_FUNDING'
+                 WHERE a.kind = 'SYSTEM'
+                 ORDER BY a.code
                 """))
-        .containsExactly("SYSTEM USD true");
+        .containsExactly("FEE_INCOME USD false", "TEST_FUNDING USD true");
   }
 
   @ParameterizedTest
@@ -89,7 +94,32 @@ class SchemaIT extends PostgresTestBase {
         "INSERT INTO journal_entries (type, currency, created_xid)"
             + " VALUES ('DEPOSIT', 'USD', '1'::xid8)",
         "INSERT INTO idempotency_keys (caller_id, idempotency_key, operation, request_hash, result)"
-            + " VALUES (uuidv7(), 'k', 'TRANSFER', sha256('x'), '{}')"
+            + " VALUES (uuidv7(), 'k', 'TRANSFER', sha256('x'), '{}')",
+        "ALTER TABLE holds DISABLE TRIGGER ALL",
+        "ALTER TABLE account_balances DROP CONSTRAINT account_balances_not_overheld",
+        "DROP FUNCTION lock_entry_corrections(uuid) CASCADE",
+        "INSERT INTO account_balances (account_id, currency, held_minor)"
+            + " VALUES (uuidv7(), 'USD', 1)",
+        "DELETE FROM holds",
+        "TRUNCATE holds",
+        "INSERT INTO holds (status) VALUES ('CAPTURED')",
+        "INSERT INTO holds (created_at) VALUES (now())",
+        "UPDATE holds SET amount_minor = 1",
+        "UPDATE holds SET payer_account_id = payee_account_id",
+        "UPDATE holds SET payee_account_id = payer_account_id",
+        "UPDATE holds SET expires_at = now()",
+        "UPDATE holds SET finished_at = now()",
+        "UPDATE refunds SET amount_minor = 1",
+        "DELETE FROM refunds",
+        "TRUNCATE refunds",
+        "INSERT INTO refunds (created_at) VALUES (now())",
+        "UPDATE transfer_fees SET transfer_id = transfer_id",
+        "DELETE FROM transfer_fees",
+        "TRUNCATE transfer_fees",
+        "UPDATE profiles SET username = 'intruder'",
+        "UPDATE profiles SET wallet_account_id = uuidv7()",
+        "DELETE FROM profiles",
+        "TRUNCATE profiles"
       })
   void runtimeRoleIsDenied(String sql) {
     assertThatThrownBy(
