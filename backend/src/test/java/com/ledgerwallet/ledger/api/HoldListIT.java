@@ -9,6 +9,7 @@ import java.sql.Connection;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -38,7 +39,13 @@ class HoldListIT extends WalletTestBase {
 
     for (User user : List.of(alice, bob)) {
       List<Map<String, Object>> expected =
-          Stream.of(third, second, first).map(id -> ok(get(user, "/v1/holds/" + id))).toList();
+          Stream.of(third, second, first)
+              .map(id -> {
+                Map<String, Object> hold = new HashMap<>(ok(get(user, "/v1/holds/" + id)));
+                assertThat(hold.remove("history")).as("only when read by itself").isNotNull();
+                return hold;
+              })
+              .toList();
       assertThat(page(user, "")).isEqualTo(Map.of("items", expected));
     }
   }

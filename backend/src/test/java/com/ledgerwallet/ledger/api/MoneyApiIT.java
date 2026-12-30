@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Named.named;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 import com.jayway.jsonpath.JsonPath;
+import com.ledgerwallet.ledger.service.HoldService;
 import com.ledgerwallet.ledger.support.TestIssuer;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -17,6 +18,7 @@ import java.net.http.HttpResponse;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -36,6 +38,7 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.beans.factory.annotation.Autowired;
 
 /**
  * The endpoints that move or reserve money, over real HTTP. Alice starts with 500 cents and Bob
@@ -44,6 +47,8 @@ import org.junit.jupiter.params.provider.ValueSource;
 class MoneyApiIT extends WalletTestBase {
 
   private static final int HOLD_DAYS = 7;
+
+  @Autowired HoldService holds;
 
   private final String operator = TestIssuer.operatorToken();
   private User alice;
@@ -160,7 +165,8 @@ class MoneyApiIT extends WalletTestBase {
             "refundedMinor",
             "reversed",
             "currency",
-            "createdAt")
+            "createdAt",
+            "history")
         .containsEntry("transferId", id)
         .containsEntry("direction", "SENT")
         .containsEntry("counterparty", bob.person())
@@ -220,7 +226,8 @@ class MoneyApiIT extends WalletTestBase {
             "amountMinor",
             "currency",
             "createdAt",
-            "expiresAt")
+            "expiresAt",
+            "history")
         .containsEntry("role", "PAYER")
         .containsEntry("status", "ACTIVE")
         .containsEntry("counterparty", bob.person())
@@ -317,6 +324,114 @@ class MoneyApiIT extends WalletTestBase {
           "FORBIDDEN");
     }
     assertBalance(alice, 400, 0);
+  }
+
+  // --- What happened to a transfer or a hold ---
+
+  /** Each time is compared with the row that the event left in the ledger. */
+  @Test
+  void theHistoryOfATransferThatIsRefundedInParts() {
+    String path = "/v1/transfers/" + transfer(100);
+    Instant sent = entryTime();
+    assertHistory(path, event("SENT", 100, sent));
+
+    ok(post(bob, path + "/refunds", newKey(), amount(30)));
+    Instant first = entryTime();
+    ok(post(bob, path + "/refunds", newKey(), amount(30)));
+    Instant second = entryTime();
+    ok(post(bob, path + "/refunds", newKey(), amount(5)));
+
+    assertHistory(
+        path,
+        event("SENT", 100, sent),
+        event("REFUNDED", 30, first),
+        event("REFUNDED", 30, second),
+        event("REFUNDED", 5, entryTime()));
+    assertThat(ok(get(alice, path))).containsEntry("refundedMinor", 65);
+  }
+
+  @Test
+  void theHistoryOfAReversedTransfer() {
+    String path = "/v1/transfers/" + transfer(100);
+    Instant sent = entryTime();
+    ok(send(reversal(operator, latestEntry(alice))));
+
+    assertHistory(path, event("SENT", 100, sent), event("REVERSED", 100, entryTime()));
+  }
+
+  @Test
+  void theHistoryOfAHoldThatIsCapturedAndThenReversed() {
+    UUID hold = hold(200);
+    String path = "/v1/holds/" + hold;
+    Map<String, Object> created = event("CREATED", 200, holdTime(hold, "created_at"));
+    assertHistory(path, created);
+
+    ok(post(bob, path + "/capture", newKey(), amount(150)));
+    Map<String, Object> captured = event("CAPTURED", 150, entryTime());
+    assertHistory(path, created, captured);
+
+    ok(send(reversal(operator, latestEntry(alice))));
+    assertHistory(path, created, captured, event("REVERSED", 150, entryTime()));
+  }
+
+  @Test
+  void theHistoryOfAReleasedHold() {
+    UUID hold = hold(200);
+    ok(post(bob, "/v1/holds/" + hold + "/release", newKey(), null));
+
+    assertHistory(
+        "/v1/holds/" + hold,
+        event("CREATED", 200, holdTime(hold, "created_at")),
+        event("RELEASED", 200, holdTime(hold, "finished_at")));
+  }
+
+  /** It expired at its deadline, whenever the job gets to it. */
+  @Test
+  void theHistoryOfAnExpiredHoldIsTheSameBeforeAndAfterTheJob() throws SQLException {
+    UUID hold = overdueHold(alice, bob, 100);
+    List<Map<String, Object>> expected =
+        List.of(
+            event("CREATED", 100, holdTime(hold, "created_at")),
+            event("EXPIRED", 100, holdTime(hold, "expires_at")));
+    assertThat(history(alice, "/v1/holds/" + hold)).isEqualTo(expected);
+
+    holds.expireOverdue();
+
+    assertThat(holdTime(hold, "finished_at")).isAfter(holdTime(hold, "expires_at"));
+    assertThat(history(alice, "/v1/holds/" + hold)).isEqualTo(expected);
+    assertThat(history(bob, "/v1/holds/" + hold)).isEqualTo(expected);
+  }
+
+  @SafeVarargs
+  private void assertHistory(String path, Map<String, Object>... events) {
+    for (User side : List.of(alice, bob)) {
+      assertThat(history(side, path)).containsExactly(events);
+    }
+  }
+
+  private List<Map<String, Object>> history(User user, String path) {
+    return JsonPath.read(get(user, path).body(), "$.history");
+  }
+
+  private static Map<String, Object> event(String type, int amountMinor, Instant at) {
+    return Map.of("type", type, "amountMinor", amountMinor, "createdAt", at.toString());
+  }
+
+  /** When Alice's newest entry was posted. */
+  private Instant entryTime() {
+    return jdbc.sql("SELECT created_at FROM journal_entries WHERE id = :entry")
+        .param("entry", UUID.fromString(latestEntry(alice)))
+        .query(OffsetDateTime.class)
+        .single()
+        .toInstant();
+  }
+
+  private Instant holdTime(UUID hold, String column) {
+    return jdbc.sql("SELECT " + column + " FROM holds WHERE id = :hold")
+        .param("hold", hold)
+        .query(OffsetDateTime.class)
+        .single()
+        .toInstant();
   }
 
   // --- The idempotency key ---
