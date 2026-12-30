@@ -4,7 +4,7 @@ PLAN.md task 18. The ledger is compared with `LedgerModel` after every operation
 random sequences.
 
 - Date: 2026-12-29
-- Code under test: commit `8542b3a`
+- Code under test: commit `30bcab3`
 - Command: `make test T=RandomOperationsIT`
 - Rerun one sequence: `LEDGER_SEQUENCE_SEED=<seed> make test T=RandomOperationsIT`
 

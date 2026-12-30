@@ -1,7 +1,7 @@
 # CrashRecoveryIT: a killed process leaves a transfer whole or absent
 
 - Date: 2026-12-29
-- Commit: `00b8513`
+- Commit: `a3f8ed7`
 - Command: `make test T=CrashRecoveryIT`
 - Environment: macOS (Apple silicon), Java 25.0.5, PostgreSQL 18.7 in Docker 29.6.1
 - Covers: PLAN.md task 17
