@@ -19,9 +19,9 @@ class OwnDatabaseIT extends OwnDatabaseTestBase {
     assertThat(database).startsWith("test_");
     assertThat(databaseUrl).endsWith("/" + database);
 
-    // Only the seeded funding account, whatever other test classes have done.
+    // Only the two seeded system accounts, whatever other test classes have done.
     ReconciliationReport report = reconciliation.reconcile();
-    assertThat(report.accountsChecked()).isEqualTo(1);
+    assertThat(report.accountsChecked()).isEqualTo(2);
     assertThat(report.entriesChecked()).isZero();
   }
 }

@@ -224,7 +224,7 @@ class LedgerConstraintsIT extends PostgresTestBase {
         "TRUNCATE postings",
         "UPDATE transfers SET amount_minor = amount_minor + 1",
         "DELETE FROM transfers",
-        "TRUNCATE transfers"
+        "TRUNCATE transfers CASCADE"
       })
   void postedRowsCannotBeChanged(String sql) throws SQLException {
     commitTransfer();

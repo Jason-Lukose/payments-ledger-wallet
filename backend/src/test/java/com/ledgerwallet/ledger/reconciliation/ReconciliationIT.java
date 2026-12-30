@@ -100,7 +100,7 @@ class ReconciliationIT extends PostgresTestBase {
     ReconciliationReport report = service.reconcile();
 
     assertThat(report.isClean()).as(report.toString()).isTrue();
-    assertThat(report.accountsChecked()).isEqualTo(3);
+    assertThat(report.accountsChecked()).isEqualTo(4);
     assertThat(report.entriesChecked()).isEqualTo(4);
   }
 
@@ -322,6 +322,7 @@ class ReconciliationIT extends PostgresTestBase {
   void aReversalOfAReversalIsReported() throws SQLException {
     execute(
         owner,
+        "SET session_replication_role = replica",
         entry(BAD, "REVERSAL", REVERSAL),
         posting(BAD, ALICE, "DEBIT", 50),
         posting(BAD, BOB, "CREDIT", 50));
