@@ -206,7 +206,16 @@ public final class WalletSignIn {
 
     /** The claims, read without checking the signature. */
     public Map<String, Object> accessTokenClaims() {
-      String payload = accessToken.split("\\.", -1)[1];
+      return claims(accessToken);
+    }
+
+    /** Only Keycloak has to understand a refresh token, but its version is readable too. */
+    public Map<String, Object> refreshTokenClaims() {
+      return claims(refreshToken);
+    }
+
+    private static Map<String, Object> claims(String token) {
+      String payload = token.split("\\.", -1)[1];
       return JsonPath.parse(new String(Base64.getUrlDecoder().decode(payload), UTF_8)).json();
     }
 

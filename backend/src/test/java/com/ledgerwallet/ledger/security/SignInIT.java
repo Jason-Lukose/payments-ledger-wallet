@@ -1,6 +1,7 @@
 package com.ledgerwallet.ledger.security;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.within;
 
 import com.ledgerwallet.ledger.support.DemoUser;
 import com.ledgerwallet.ledger.support.TestKeycloak;
@@ -228,6 +229,19 @@ class SignInIT {
     assertThat(third.accessTokenClaims())
         .containsEntry("sub", DemoUser.ALICE.id().toString())
         .containsEntry("aud", "ledger-api");
+  }
+
+  /** The app then asks for a password once in 8 hours, and not after every half hour unused. */
+  @Test
+  void aSignInLastsEightHoursEvenWhenUnused() {
+    Tokens first = TestKeycloak.signIn(DemoUser.ALICE);
+    Map<String, Object> claims = first.refreshTokenClaims();
+    assertThat(number(claims, "exp") - number(claims, "iat")).isEqualTo(28_800);
+
+    // Using it does not make the 8 hours start again.
+    Map<String, Object> refreshed =
+        wallet.refresh(first.refreshToken()).tokens().refreshTokenClaims();
+    assertThat(number(refreshed, "exp")).isCloseTo(number(claims, "exp"), within(5L));
   }
 
   @Test
