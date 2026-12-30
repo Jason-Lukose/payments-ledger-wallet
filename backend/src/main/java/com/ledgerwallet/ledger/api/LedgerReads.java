@@ -1,6 +1,5 @@
 package com.ledgerwallet.ledger.api;
 
-import com.ledgerwallet.ledger.domain.HoldStatus;
 import java.time.OffsetDateTime;
 import java.util.Optional;
 import java.util.UUID;
@@ -8,8 +7,8 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 
 /**
- * Reads one account, transfer or hold. Each is empty both when it does not exist and when it is not
- * the caller's.
+ * Reads one account or transfer. Each is empty both when it does not exist and when it is not the
+ * caller's.
  */
 @Component
 class LedgerReads {
@@ -77,38 +76,6 @@ class LedgerReads {
               row.getString("currency"),
               row.getObject("created_at", OffsetDateTime.class).toInstant());
         })
-        .optional();
-  }
-
-  /** An overdue hold is EXPIRED, as capture would say, even before the job has marked it. */
-  Optional<HoldDetails> hold(UUID callerId, UUID holdId) {
-    return jdbc.sql(
-            """
-            SELECT h.id, h.amount_minor, h.captured_minor, h.currency, h.created_at, h.expires_at,
-                   CASE WHEN h.status = 'ACTIVE' AND h.expires_at <= clock_timestamp()
-                        THEN 'EXPIRED' ELSE h.status END AS status,
-                   payer.owner_id = :caller AS paying,
-                   other.username, other.display_name
-              FROM holds h
-              JOIN accounts payer ON payer.id = h.payer_account_id
-              JOIN accounts payee ON payee.id = h.payee_account_id
-              LEFT JOIN profiles other ON other.subject =
-                CASE WHEN payer.owner_id = :caller THEN payee.owner_id ELSE payer.owner_id END
-             WHERE h.id = :hold AND :caller IN (payer.owner_id, payee.owner_id)
-            """)
-        .param("hold", holdId)
-        .param("caller", callerId)
-        .query((row, n) ->
-            new HoldDetails(
-                row.getObject("id", UUID.class),
-                row.getBoolean("paying") ? HoldDetails.Role.PAYER : HoldDetails.Role.PAYEE,
-                HoldStatus.valueOf(row.getString("status")),
-                Person.from(row),
-                row.getLong("amount_minor"),
-                row.getObject("captured_minor", Long.class),
-                row.getString("currency"),
-                row.getObject("created_at", OffsetDateTime.class).toInstant(),
-                row.getObject("expires_at", OffsetDateTime.class).toInstant()))
         .optional();
   }
 }
