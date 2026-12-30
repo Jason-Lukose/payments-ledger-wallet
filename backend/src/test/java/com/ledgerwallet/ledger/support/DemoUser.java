@@ -33,7 +33,7 @@ public enum DemoUser {
   }
 
   /** The variable that the realm file reads this user's password from. */
-  String passwordVariable() {
+  public String passwordVariable() {
     return "DEMO_" + name() + "_PASSWORD";
   }
 }

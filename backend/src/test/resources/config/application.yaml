@@ -3,6 +3,9 @@ ledger:
   hold-expiry:
     # Tests decide themselves when overdue holds expire.
     enabled: false
+  reconciliation:
+    # Some tests damage the ledger on purpose, and all of them share one log.
+    enabled: false
 ---
 # Tests send requests much faster than a person. Those about the limits turn this profile on, and so
 # get the limits that production has.

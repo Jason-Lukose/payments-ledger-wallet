@@ -1,4 +1,6 @@
-# Local settings; `make setup` creates .env from .env.example.
+# Local settings; `make setup` creates .env from .env.example. The example is read first, so that an
+# .env written before a setting was added still gets that setting's default.
+include .env.example
 -include .env
 export
 
@@ -15,7 +17,7 @@ endif
 MVN := cd backend && ./mvnw -B -ntp
 
 .DEFAULT_GOAL := help
-.PHONY: help doctor setup build run test lint lint-java secrets format down
+.PHONY: help doctor setup build run demo test lint lint-java secrets format down
 
 help: ## List commands
 	@grep -hE '^[a-z-]+:.*## ' Makefile | awk -F':.*## ' '{printf "  make %-9s %s\n", $$1, $$2}'
@@ -33,11 +35,22 @@ setup: .env doctor ## Create .env and check tools
 build: ## Compile and package, without tests
 	$(MVN) package -DskipTests
 
-run: setup ## Start PostgreSQL, migrate, and run the demo
-	docker compose up -d --wait postgres
+run: setup ## Start PostgreSQL, Keycloak and the API; Ctrl-C stops the API
+	@bash scripts/check-ports.sh
+	docker compose up -d --wait
 	cd backend && ./mvnw -B -ntp -q package -DskipTests
 	@echo
-	@"$(JAVA_HOME)/bin/java" -jar backend/target/ledger-backend.jar --spring.profiles.active=demo
+	@echo "Starting the API on http://127.0.0.1:$(LEDGER_API_PORT). It is ready at the line \"Started LedgerApplication\"."
+	@echo "  To see it work:  make demo, in a second terminal"
+	@echo "  To stop it:      Ctrl-C here. PostgreSQL and Keycloak keep running, and the data stays"
+	@echo "  To remove all:   make down, after Ctrl-C"
+	@echo
+	@"$(JAVA_HOME)/bin/java" -jar backend/target/ledger-backend.jar
+
+# The demo is test code, because it signs in with the same client as the tests. This goal of the
+# Spring Boot plugin runs a main class from there. It starts no Spring.
+demo: .env ## Play a story against the running API, over HTTP
+	@$(MVN) -q spring-boot:test-run -Dspring-boot.run.main-class=com.ledgerwallet.ledger.demo.HttpDemo
 
 test: ## Run all tests, or one class with T=ClassName
 ifdef T
