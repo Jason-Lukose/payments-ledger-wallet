@@ -28,8 +28,6 @@ import java.util.UUID;
  */
 final class HttpDemo {
 
-  private static final int OK = 200;
-
   /** What went wrong, in words for the person who ran the demo. */
   private static final class DemoFailed extends RuntimeException {
     private static final long serialVersionUID = 1L;
@@ -60,7 +58,7 @@ final class HttpDemo {
     User(DemoUser who) {
       this.token = signIn(who);
       // The first visit creates the wallet.
-      this.account = expect(OK, get("/v1/me")).read("$.accountId");
+      this.account = ok(get("/v1/me")).read("$.accountId");
       this.start = balance();
     }
 
@@ -82,7 +80,7 @@ final class HttpDemo {
     }
 
     Balance balance() {
-      Answer answer = expect(OK, get("/v1/accounts/" + account));
+      Answer answer = ok(get("/v1/accounts/" + account));
       return new Balance(answer.number("$.postedMinor"), answer.number("$.pendingMinor"));
     }
   }
@@ -116,31 +114,31 @@ final class HttpDemo {
     say("%-52s %8s %8s %8s".formatted("", "Alice", "held", "Bob"));
     show("Alice, Bob and Olivia sign in through Keycloak", alice, 0, 0, bob, 0);
 
-    expect(OK, alice.post("/v1/deposits", newKey(), usd(10_000)));
+    ok(alice.post("/v1/deposits", newKey(), usd(10_000)));
     show("Alice deposits 10000", alice, 10_000, 0, bob, 0);
 
     String key = newKey();
-    Answer first = expect(OK, alice.post("/v1/transfers", key, usdToBob(2_500)));
+    Answer first = ok(alice.post("/v1/transfers", key, usdToBob(2_500)));
     String transfer = first.read("$.transferId");
     show("Alice sends Bob 2500", alice, 7_500, 0, bob, 2_500);
 
-    Answer second = expect(OK, alice.post("/v1/transfers", key, usdToBob(2_500)));
+    Answer second = ok(alice.post("/v1/transfers", key, usdToBob(2_500)));
     show("The same request arrives again, with the same key", alice, 7_500, 0, bob, 2_500);
     check(second.equals(first), "the repeated request got a different answer");
     say("    Both answers name transfer " + transfer + ".");
 
-    String hold = expect(OK, alice.post("/v1/holds", newKey(), usdToBob(3_000))).read("$.holdId");
+    String hold = ok(alice.post("/v1/holds", newKey(), usdToBob(3_000))).read("$.holdId");
     show("Alice reserves 3000 for Bob", alice, 7_500, 3_000, bob, 2_500);
 
-    expect(OK, bob.post("/v1/holds/" + hold + "/capture", newKey(), usd(2_000)));
+    ok(bob.post("/v1/holds/" + hold + "/capture", newKey(), usd(2_000)));
     show("Bob takes 2000 of it, and the rest is released", alice, 5_500, 0, bob, 4_500);
 
-    expect(OK, bob.post("/v1/transfers/" + transfer + "/refunds", newKey(), usd(500)));
+    ok(bob.post("/v1/transfers/" + transfer + "/refunds", newKey(), usd(500)));
     show("Bob refunds 500 of the transfer", alice, 6_000, 0, bob, 4_000);
 
     say("");
     say("Alice reads her activity, newest first:");
-    Answer activity = expect(OK, alice.get("/v1/accounts/" + alice.account + "/activity?limit=4"));
+    Answer activity = ok(alice.get("/v1/accounts/" + alice.account + "/activity?limit=4"));
     List<Map<String, Object>> items = activity.read("$.items");
     List<String> lines =
         items.stream()
@@ -154,18 +152,20 @@ final class HttpDemo {
         "Alice's activity does not match what happened");
 
     say("");
-    Answer notBobs = expect(404, bob.get("/v1/accounts/" + alice.account));
-    Answer noSuchAccount = expect(404, bob.get("/v1/accounts/" + UUID.randomUUID()));
+    Answer notBobs = bob.get("/v1/accounts/" + alice.account);
+    Answer noSuchAccount = bob.get("/v1/accounts/" + UUID.randomUUID());
+    check(notBobs.status() == 404, "Bob was not refused Alice's account");
     check(notBobs.equals(noSuchAccount), "the refusal gives away that Alice's account exists");
     say("Bob asks for Alice's account:       404, the same as for one that doesn't exist");
 
     String reversal = "/v1/entries/" + activity.<String>read("$.items[1].entryId") + "/reversal";
-    expect(403, alice.post(reversal, newKey(), ""));
-    say("Alice tries to reverse the capture: 403, because she is not an operator");
+    Answer notAnOperator = alice.post(reversal, newKey(), "");
+    check(notAnOperator.status() == 403, "Alice was not refused the reversal");
+    say("Alice tries to reverse the capture: 403, only an operator may");
     say("");
     show("Neither attempt moved money", alice, 6_000, 0, bob, 4_000);
 
-    expect(OK, olivia.post(reversal, newKey(), ""));
+    ok(olivia.post(reversal, newKey(), ""));
     show("Olivia, an operator, reverses the capture", alice, 8_000, 0, bob, 2_000);
 
     say("");
@@ -232,10 +232,13 @@ final class HttpDemo {
         what + " does not answer at " + address + ". Start it with make run, in another terminal.");
   }
 
-  private static Answer expect(int status, Answer answer) {
+  /**
+   * The step that failed is the one after the last line printed. Errors name no person or amount.
+   */
+  private static Answer ok(Answer answer) {
     check(
-        answer.status() == status,
-        "expected status " + status + ", but the API answered " + answer.status());
+        answer.status() == 200,
+        "the next step was answered with " + answer.status() + ": " + answer.body());
     return answer;
   }
 
