@@ -20,10 +20,14 @@ import org.springframework.stereotype.Component;
 @Component
 class ActivityReads {
 
-  // The page is chosen first, on its own, so that PostgreSQL reads only that many postings from the
-  // index on (account_id, id). Each join then finds at most one row per posting, by a unique key.
-  // The other side is the entry's only other posting: every entry has one debit and one credit.
-  // A reversal shows the ids of what it reversed.
+  // The page is chosen first, on its own, from the index on (account_id, id). Its condition means
+  // "this account, below this position", but is written with pairs on purpose. With a plain
+  // account_id = ..., PostgreSQL may walk back through the postings of every account instead, which
+  // for an account that has been quiet means reading everything that happened since.
+  //
+  // Each join then finds at most one row per posting, by a unique key. The other side is the
+  // entry's only other posting: every entry has one debit and one credit. A reversal shows the ids
+  // of what it reversed.
   static final String PAGE =
       """
       SELECT e.id AS entry_id, e.type, e.created_at, page.currency,
@@ -32,8 +36,8 @@ class ActivityReads {
              person.username, person.display_name,
              coalesce(t.id, r.transfer_id, f.transfer_id) AS transfer_id, h.id AS hold_id
         FROM (SELECT * FROM postings
-               WHERE account_id = :account AND id < :before
-               ORDER BY id DESC
+               WHERE (account_id, id) > (:account, 0) AND (account_id, id) < (:account, :before)
+               ORDER BY account_id DESC, id DESC
                LIMIT :limit) page
         JOIN journal_entries e ON e.id = page.entry_id
         JOIN postings other ON other.entry_id = e.id AND other.account_id <> page.account_id
