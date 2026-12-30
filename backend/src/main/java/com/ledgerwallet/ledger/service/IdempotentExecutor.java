@@ -1,13 +1,20 @@
 package com.ledgerwallet.ledger.service;
 
+import com.ledgerwallet.ledger.domain.HoldStatus;
 import com.ledgerwallet.ledger.domain.Money;
 import com.ledgerwallet.ledger.service.MoneyResult.Code;
 import com.ledgerwallet.ledger.service.MoneyResult.Completed;
+import com.ledgerwallet.ledger.service.MoneyResult.Fee;
+import com.ledgerwallet.ledger.service.MoneyResult.HoldChanged;
 import com.ledgerwallet.ledger.service.MoneyResult.Rejected;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
@@ -23,8 +30,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Runs a money operation at most once per caller and idempotency key, in one database transaction:
- * record the key, run the work, store the result, commit. Every money operation goes through here.
- * Deadlocked transactions are retried whole (see {@link ConflictRetry}).
+ * record the key, run the work, store the result, commit. Every requested money operation goes
+ * through here. Deadlocked transactions are retried whole (see {@link ConflictRetry}).
  */
 @Component
 @EnableConfigurationProperties(LedgerProperties.class)
@@ -32,6 +39,21 @@ class IdempotentExecutor {
 
   // 1 to 255 printable ASCII characters. This excludes NUL, which PostgreSQL text cannot hold.
   private static final Pattern VALID_KEY = Pattern.compile("[ -~]{1,255}");
+
+  private static final List<String> RESULT_VALUES =
+      List.of(
+          "code",
+          "entry",
+          "transfer",
+          "from",
+          "to",
+          "amount",
+          "currency",
+          "feeEntry",
+          "fee",
+          "hold",
+          "holdStatus",
+          "expires");
 
   private static final String LOCK_NOT_AVAILABLE = "55P03";
 
@@ -70,14 +92,10 @@ class IdempotentExecutor {
       throw new IllegalArgumentException(
           "an idempotency key is 1 to 255 printable ASCII characters and not blank");
     }
-    if (TransactionSynchronizationManager.isActualTransactionActive()) {
-      throw new IllegalStateException("a money operation must own its transaction");
-    }
     byte[] requestHash = hash(operation, fields);
 
     try {
-      return retry.run(
-          () -> transaction.execute(status -> once(callerId, key, operation, requestHash, work)));
+      return inTransaction(() -> once(callerId, key, operation, requestHash, work));
     } catch (RuntimeException failure) {
       if (LOCK_NOT_AVAILABLE.equals(ConflictRetry.sqlState(failure))) {
         throw new RequestInProgressException(failure);
@@ -86,10 +104,23 @@ class IdempotentExecutor {
     }
   }
 
-  // One attempt, inside one transaction.
-  private MoneyResult once(
-      UUID callerId, String key, String operation, byte[] requestHash, Supplier<MoneyResult> work) {
-    // The third argument makes each setting last only until this transaction ends.
+  /**
+   * Runs the work in one transaction, with the same limits and retries as a request but no key.
+   * Only for work that nobody requested, and that is harmless to repeat: expiring holds.
+   */
+  <T> T inTransaction(Supplier<T> work) {
+    if (TransactionSynchronizationManager.isActualTransactionActive()) {
+      throw new IllegalStateException("a money operation must own its transaction");
+    }
+    return retry.run(() ->
+        transaction.execute(status -> {
+          limitWaits();
+          return work.get();
+        }));
+  }
+
+  // The third argument makes each setting last only until this transaction ends.
+  private void limitWaits() {
     jdbc.sql(
             """
             SELECT set_config('lock_timeout', :lock, true)
@@ -99,7 +130,11 @@ class IdempotentExecutor {
         .param("idle", idleTimeout)
         .query(String.class)
         .single();
+  }
 
+  // One attempt, inside one transaction.
+  private MoneyResult once(
+      UUID callerId, String key, String operation, byte[] requestHash, Supplier<MoneyResult> work) {
     // A simultaneous request with the same key waits here until the first one finishes.
     int inserted =
         jdbc.sql(
@@ -143,6 +178,11 @@ class IdempotentExecutor {
     digest.update(bytes);
   }
 
+  /**
+   * A stored code means rejected; no code means it succeeded. A success that moved money names its
+   * entry, and its fee's entry if there was one. A created or released hold has no entry and names
+   * the hold instead. Results stored by Milestone 1 lack the last five keys, which read as null.
+   */
   private void store(UUID callerId, String key, MoneyResult result) {
     var update =
         jdbc.sql(
@@ -155,34 +195,47 @@ class IdempotentExecutor {
                          'fromAccountId', CAST(:from AS uuid),
                          'toAccountId', CAST(:to AS uuid),
                          'amountMinor', CAST(:amount AS bigint),
-                         'currency', CAST(:currency AS text))
+                         'currency', CAST(:currency AS text),
+                         'feeEntryId', CAST(:feeEntry AS uuid),
+                         'feeMinor', CAST(:fee AS bigint),
+                         'holdId', CAST(:hold AS uuid),
+                         'holdStatus', CAST(:holdStatus AS text),
+                         'expiresAt', CAST(:expires AS timestamptz))
                  WHERE caller_id = :caller AND idempotency_key = :key
                 """)
             .param("caller", callerId)
             .param("key", key);
-    // A stored code means rejected; no code means completed.
-    var filled =
-        switch (result) {
-          case Completed done ->
-              update
-                  .param("code", null)
-                  .param("entry", done.entryId())
-                  .param("transfer", done.transferId())
-                  .param("from", done.fromAccountId())
-                  .param("to", done.toAccountId())
-                  .param("amount", done.amount().minorUnits())
-                  .param("currency", done.amount().currency());
-          case Rejected rejected ->
-              update
-                  .param("code", rejected.code().name())
-                  .param("entry", null)
-                  .param("transfer", null)
-                  .param("from", null)
-                  .param("to", null)
-                  .param("amount", null)
-                  .param("currency", null);
-        };
-    filled.update();
+    // Every value starts as null; each kind of result then sets the ones it has.
+    for (String name : RESULT_VALUES) {
+      update = update.param(name, null);
+    }
+    switch (result) {
+      case Completed done -> {
+        update
+            .param("entry", done.entryId())
+            .param("transfer", done.transferId())
+            .param("from", done.fromAccountId())
+            .param("to", done.toAccountId())
+            .param("amount", done.amount().minorUnits())
+            .param("currency", done.amount().currency());
+        if (done.fee() != null) {
+          update
+              .param("feeEntry", done.fee().entryId())
+              .param("fee", done.fee().amount().minorUnits());
+        }
+      }
+      case HoldChanged hold ->
+          update
+              .param("hold", hold.holdId())
+              .param("holdStatus", hold.status().name())
+              .param("from", hold.payerAccountId())
+              .param("to", hold.payeeAccountId())
+              .param("amount", hold.amount().minorUnits())
+              .param("currency", hold.amount().currency())
+              .param("expires", hold.expiresAt().atOffset(ZoneOffset.UTC));
+      case Rejected rejected -> update.param("code", rejected.code().name());
+    }
+    update.update();
   }
 
   private MoneyResult replay(UUID callerId, String key, String operation, byte[] requestHash) {
@@ -196,7 +249,12 @@ class IdempotentExecutor {
                    CAST(result ->> 'fromAccountId' AS uuid) AS from_id,
                    CAST(result ->> 'toAccountId' AS uuid) AS to_id,
                    CAST(result ->> 'amountMinor' AS bigint) AS amount_minor,
-                   result ->> 'currency' AS currency
+                   result ->> 'currency' AS currency,
+                   CAST(result ->> 'feeEntryId' AS uuid) AS fee_entry_id,
+                   CAST(result ->> 'feeMinor' AS bigint) AS fee_minor,
+                   CAST(result ->> 'holdId' AS uuid) AS hold_id,
+                   result ->> 'holdStatus' AS hold_status,
+                   CAST(result ->> 'expiresAt' AS timestamptz) AS expires_at
               FROM idempotency_keys
              WHERE caller_id = :caller AND idempotency_key = :key
             """)
@@ -211,13 +269,38 @@ class IdempotentExecutor {
           if (code != null) {
             return new Rejected(Code.valueOf(code));
           }
-          return new Completed(
-              row.getObject("entry_id", UUID.class),
-              row.getObject("transfer_id", UUID.class),
-              row.getObject("from_id", UUID.class),
-              row.getObject("to_id", UUID.class),
-              new Money(row.getLong("amount_minor"), row.getString("currency")));
+          return succeeded(row);
         })
         .single();
+  }
+
+  private static MoneyResult succeeded(ResultSet row) throws SQLException {
+    UUID from = row.getObject("from_id", UUID.class);
+    UUID to = row.getObject("to_id", UUID.class);
+    String currency = row.getString("currency");
+    Money amount = new Money(row.getLong("amount_minor"), currency);
+
+    UUID holdId = row.getObject("hold_id", UUID.class);
+    if (holdId != null) {
+      return new HoldChanged(
+          holdId,
+          HoldStatus.valueOf(row.getString("hold_status")),
+          from,
+          to,
+          amount,
+          row.getObject("expires_at", OffsetDateTime.class).toInstant());
+    }
+    UUID feeEntryId = row.getObject("fee_entry_id", UUID.class);
+    Fee fee =
+        feeEntryId == null
+            ? null
+            : new Fee(feeEntryId, new Money(row.getLong("fee_minor"), currency));
+    return new Completed(
+        row.getObject("entry_id", UUID.class),
+        row.getObject("transfer_id", UUID.class),
+        from,
+        to,
+        amount,
+        fee);
   }
 }

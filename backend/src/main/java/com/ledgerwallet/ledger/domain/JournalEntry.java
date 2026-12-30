@@ -60,8 +60,8 @@ public record JournalEntry(
 
   /** The entry that undoes {@code original}, which was posted as {@code originalId}. */
   public static JournalEntry reversalOf(UUID originalId, JournalEntry original) {
-    if (original == null || original.type == EntryType.REVERSAL) {
-      throw new IllegalArgumentException("only a deposit or transfer can be reversed");
+    if (original == null || !original.type.isReversible()) {
+      throw new IllegalArgumentException("a reversal or refund cannot be reversed");
     }
     List<Posting> flipped =
         original.postings.stream()

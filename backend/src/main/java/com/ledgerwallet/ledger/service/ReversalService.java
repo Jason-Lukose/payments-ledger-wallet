@@ -16,8 +16,12 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 
 /**
- * Corrects a mistake by posting the opposite of a deposit or transfer: the full amount, once per
- * entry. The original rows are never changed. A reversal cannot itself be reversed.
+ * Corrects a mistake by posting the opposite of an entry: the full amount, once per entry. The
+ * original rows are never changed. A reversal or refund cannot be reversed, nor can a transfer that
+ * was refunded, even partly: together they could return more than was sent.
+ *
+ * <p>A transfer and its fee are two entries, reversed separately. Reversing a capture leaves the
+ * hold CAPTURED: the capture did happen, and the money goes back as ordinary available balance.
  *
  * <p><b>There is no permission check here:</b> any caller can reverse any entry. Nothing exposes
  * this service yet. Milestone 2 must restrict it to an operator role before it does.
@@ -54,24 +58,28 @@ public class ReversalService {
         ledger.lock(postings.stream().map(Posting::accountId).toList());
 
     EntryType type = typeOf(entryId);
-    if (type == EntryType.REVERSAL) {
+    if (!type.isReversible()) {
       return new Rejected(Code.ENTRY_NOT_REVERSIBLE);
     }
-    // Must come after the lock. A simultaneous reversal of this entry needs the same locks, so it
-    // has committed by now, and under READ COMMITTED this new statement sees it.
-    if (isReversed(entryId)) {
+    // Both checks must come after the lock. A simultaneous reversal or refund needs the same locks,
+    // so it has committed by now, and under READ COMMITTED these new statements see it.
+    if (ledger.isReversed(entryId)) {
       return new Rejected(Code.ALREADY_REVERSED);
+    }
+    if (isRefunded(entryId)) {
+      return new Rejected(Code.ALREADY_REFUNDED);
     }
     Money amount = postings.getFirst().amount();
     JournalEntry original = new JournalEntry(type, amount.currency(), postings, null);
     JournalEntry reversal = JournalEntry.reversalOf(entryId, original);
-    // Only customer accounts (those with an owner) must stay at zero or above.
+    // Only customer accounts (those with an owner) are checked. TEST_FUNDING may go negative, and
+    // FEE_INCOME still has every fee that was not reversed.
     boolean someoneIsShort =
         reversal.netByAccount().entrySet().stream()
             .anyMatch(change -> {
               LockedAccount account = accounts.get(change.getKey());
               return account.ownerId() != null
-                  && account.balance().plus(change.getValue()).isNegative();
+                  && account.available().plus(change.getValue()).isNegative();
             });
     if (someoneIsShort) {
       return new Rejected(Code.REVERSAL_INSUFFICIENT_FUNDS);
@@ -111,15 +119,19 @@ public class ReversalService {
             .single());
   }
 
-  private boolean isReversed(UUID entryId) {
+  private boolean isRefunded(UUID entryId) {
     return jdbc.sql(
-            "SELECT EXISTS (SELECT 1 FROM journal_entries WHERE reverses_entry_id = :entry)")
+            """
+            SELECT EXISTS (
+              SELECT 1 FROM refunds r JOIN transfers t ON t.id = r.transfer_id
+               WHERE t.entry_id = :entry)
+            """)
         .param("entry", entryId)
         .query(Boolean.class)
         .single();
   }
 
-  // A deposit or transfer has one debit and one credit, and so does its reversal.
+  // Every kind of entry has one debit and one credit, and so does its reversal.
   private static UUID accountOn(JournalEntry entry, Direction direction) {
     return entry.postings().stream()
         .filter(posting -> posting.direction() == direction)

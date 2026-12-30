@@ -3,8 +3,8 @@ package com.ledgerwallet.ledger.service;
 import java.util.UUID;
 
 /**
- * Undo a posted deposit or transfer. {@code callerId} is the operator correcting the mistake, not
- * the owner of an account in the entry.
+ * Undo a posted entry. {@code callerId} is the operator correcting the mistake, not the owner of an
+ * account in the entry.
  */
 public record ReversalCommand(UUID callerId, String idempotencyKey, UUID entryId) {
 

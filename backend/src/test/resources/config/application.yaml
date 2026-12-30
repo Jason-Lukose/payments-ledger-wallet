@@ -1,0 +1,5 @@
+# Added to the main settings in every test.
+ledger:
+  hold-expiry:
+    # Tests decide themselves when overdue holds expire.
+    enabled: false
