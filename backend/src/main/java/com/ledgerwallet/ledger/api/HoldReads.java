@@ -72,10 +72,8 @@ class HoldReads {
     this.jdbc = jdbc;
   }
 
-  // With a plain account_id = :account, PostgreSQL sees that only the id decides the order, and may
-  // walk back through everyone's holds, as described in ActivityReads. A list of one account hides
-  // that. The pairs used there would not do here: they make PostgreSQL expect a large part of the
-  // table, and with a status to filter by it then no longer prefers the index.
+  // The account is a list of one for the reason given in ActivityReads: with a plain =, PostgreSQL
+  // may walk back through everyone's holds.
   // A filtered page may still read all of this one account's holds, if few of them match.
   private static String newest(String accountColumn) {
     return """
