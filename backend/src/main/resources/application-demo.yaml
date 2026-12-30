@@ -7,3 +7,5 @@ spring:
 logging:
   level:
     root: warn
+    # The main settings name this one, so the line above does not reach it.
+    org.springframework: warn

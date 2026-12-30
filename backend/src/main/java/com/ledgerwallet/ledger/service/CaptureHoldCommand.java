@@ -11,4 +11,10 @@ public record CaptureHoldCommand(UUID callerId, String idempotencyKey, UUID hold
       throw new IllegalArgumentException("a capture needs a caller, a key, a hold and an amount");
     }
   }
+
+  /** Without the idempotency key and the amount, which must not be logged. */
+  @Override
+  public String toString() {
+    return "CaptureHoldCommand[callerId=" + callerId + "]";
+  }
 }

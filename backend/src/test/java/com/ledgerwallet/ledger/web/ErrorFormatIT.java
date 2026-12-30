@@ -74,6 +74,16 @@ class ErrorFormatIT extends ApiTestBase {
     assertProblem(get("/test/numbers/abc", token), 400, "MALFORMED_REQUEST");
   }
 
+  @Test
+  void aQueryThatCannotBeDecoded(CapturedOutput log) throws IOException {
+    String path = "/v1/accounts/" + UUID.randomUUID() + "/activity?cursor=not-for-the-log%zz";
+
+    assertThat(sendByHand("GET " + path + " HTTP/1.1\r\nAuthorization: Bearer " + token))
+        .startsWith("HTTP/1.1 400")
+        .contains("\"code\":\"MALFORMED_REQUEST\"");
+    assertThat(log.getOut()).doesNotContain("not-for-the-log");
+  }
+
   @ParameterizedTest
   @ValueSource(strings = {"/", "/v1/nothing", "/error", "/test/caller/", "/v3/api-docs"})
   void anUnknownPath(String path) {
@@ -95,18 +105,9 @@ class ErrorFormatIT extends ApiTestBase {
     assertProblem(get(path, token), 400, "MALFORMED_REQUEST");
   }
 
-  // Sent by hand, because Java's HTTP client refuses to send a path like this.
   @Test
   void aRequestThatIsNotValidHttp(CapturedOutput log) throws IOException {
-    String response;
-    try (Socket socket = new Socket(InetAddress.getLoopbackAddress(), port)) {
-      socket
-          .getOutputStream()
-          .write("GET /a|b HTTP/1.1\r\nHost: test\r\nConnection: close\r\n\r\n".getBytes(UTF_8));
-      response = new String(socket.getInputStream().readAllBytes(), UTF_8);
-    }
-
-    assertThat(response)
+    assertThat(sendByHand("GET /a|b HTTP/1.1"))
         .startsWith("HTTP/1.1 400")
         .contains("Content-Type: application/problem+json", "\"code\":\"MALFORMED_REQUEST\"")
         .doesNotContain("errorId", "Exception");
@@ -185,6 +186,16 @@ class ErrorFormatIT extends ApiTestBase {
     assertThat(log.getOut())
         .contains("error id " + JsonPath.read(response.body(), "$.errorId"))
         .doesNotContain(token);
+  }
+
+  /** For paths that Java's HTTP client refuses to send. */
+  private String sendByHand(String request) throws IOException {
+    try (Socket socket = new Socket(InetAddress.getLoopbackAddress(), port)) {
+      socket
+          .getOutputStream()
+          .write((request + "\r\nHost: test\r\nConnection: close\r\n\r\n").getBytes(UTF_8));
+      return new String(socket.getInputStream().readAllBytes(), UTF_8);
+    }
   }
 
   private HttpRequest.Builder payment(String body) {

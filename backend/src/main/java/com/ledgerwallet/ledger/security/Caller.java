@@ -38,4 +38,10 @@ public record Caller(UUID id, String username, String displayName, boolean opera
         && access.get("roles") instanceof Collection<?> roles
         && roles.contains("operator");
   }
+
+  /** Without the names, which must not be logged. Spring Security prints this at DEBUG. */
+  @Override
+  public String toString() {
+    return "Caller[id=" + id + ", operator=" + operator + "]";
+  }
 }

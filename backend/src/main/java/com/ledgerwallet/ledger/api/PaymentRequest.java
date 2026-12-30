@@ -14,4 +14,10 @@ record PaymentRequest(
   Money amount() {
     return new Money(amountMinor, currency);
   }
+
+  /** What a client sent must not be logged. */
+  @Override
+  public String toString() {
+    return "PaymentRequest[hidden]";
+  }
 }

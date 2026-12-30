@@ -12,4 +12,10 @@ public record RefundCommand(UUID callerId, String idempotencyKey, UUID transferI
           "a refund needs a caller, a key, a transfer and an amount");
     }
   }
+
+  /** Without the idempotency key and the amount, which must not be logged. */
+  @Override
+  public String toString() {
+    return "RefundCommand[callerId=" + callerId + "]";
+  }
 }
