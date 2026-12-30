@@ -11,6 +11,8 @@ target/
 DerivedData/
 *.xcuserstate
 xcuserdata/
+.build/
+.swiftpm/
 
 # Editors and OS
 .DS_Store

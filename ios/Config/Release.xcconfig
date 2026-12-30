@@ -1,0 +1,5 @@
+// There is no server for real devices yet (Milestone 5). ".invalid" can never be registered, so a
+// release build can't send a token anywhere by mistake.
+API_URL = https:/$()/wallet.invalid
+SIGN_IN_URL = https:/$()/sign-in.invalid/realms/ledger
+INFOPLIST_FILE = Config/Release-Info.plist
