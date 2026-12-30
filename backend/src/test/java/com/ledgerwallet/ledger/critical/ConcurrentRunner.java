@@ -58,10 +58,14 @@ final class ConcurrentRunner {
       afterRelease.run();
       return results(futures);
     } finally {
-      pool.shutdownNow();
-      if (!pool.awaitTermination(LIMIT.toSeconds(), TimeUnit.SECONDS)) {
-        throw new AssertionError("threads did not stop");
-      }
+      stop(pool);
+    }
+  }
+
+  private static void stop(ExecutorService pool) throws InterruptedException {
+    pool.shutdownNow();
+    if (!pool.awaitTermination(LIMIT.toSeconds(), TimeUnit.SECONDS)) {
+      throw new AssertionError("threads did not stop");
     }
   }
 
