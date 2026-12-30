@@ -138,9 +138,9 @@ public final class CrashingTransferProcess {
         InvocationHandler handler =
             (proxy, method, args) -> {
               Object result = call(connection, method, args);
-              // For the two "COMMIT is sent" points this only stops the process from finishing
-              // normally if commit() returns before the parent's signal arrives.
-              if (armed.get() && method.getName().equals("commit")) {
+              // Only the points defined by COMMIT stop here. For DURING_COMMIT and AROUND_COMMIT
+              // this just stops the process from finishing normally before the parent's signal.
+              if (armed.get() && point.blockBefore == null && method.getName().equals("commit")) {
                 if (point == Point.AFTER_COMMIT) {
                   announce(point);
                 }
