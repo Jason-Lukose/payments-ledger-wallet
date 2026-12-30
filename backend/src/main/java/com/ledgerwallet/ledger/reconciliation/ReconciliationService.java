@@ -2,7 +2,6 @@ package com.ledgerwallet.ledger.reconciliation;
 
 import com.ledgerwallet.ledger.reconciliation.ReconciliationReport.BalanceDifference;
 import com.ledgerwallet.ledger.reconciliation.ReconciliationReport.CurrencyDifference;
-import com.ledgerwallet.ledger.reconciliation.ReconciliationReport.Rule;
 import com.ledgerwallet.ledger.reconciliation.ReconciliationReport.RuleViolation;
 import com.ledgerwallet.ledger.reconciliation.ReconciliationReport.UnbalancedEntry;
 import java.math.BigDecimal;
@@ -49,6 +48,21 @@ public class ReconciliationService {
        ORDER BY a.id
       """;
 
+  // An overdue hold that is still ACTIVE is still held: the expiry job has just not run yet.
+  private static final String HELD_DIFFERENCES =
+      """
+      SELECT a.id, a.currency, b.held_minor::numeric AS stored, coalesce(h.held, 0) AS recomputed
+        FROM accounts a
+        LEFT JOIN account_balances b ON b.account_id = a.id
+        LEFT JOIN (
+          SELECT payer_account_id, sum(amount_minor) AS held
+            FROM holds
+           WHERE status = 'ACTIVE'
+           GROUP BY payer_account_id) h ON h.payer_account_id = a.id
+       WHERE coalesce(b.held_minor, 0) <> coalesce(h.held, 0)
+       ORDER BY a.id
+      """;
+
   // sum(bigint) is numeric in PostgreSQL, so these totals cannot overflow.
   private static final String CURRENCY_DIFFERENCES =
       """
@@ -86,107 +100,6 @@ public class ReconciliationService {
        ORDER BY e.id
       """;
 
-  // A transfer is exactly two postings: a debit of the sender and a credit of the recipient.
-  private static final String TRANSFER_MISMATCHES_POSTINGS =
-      """
-      SELECT t.entry_id
-        FROM transfers t
-        LEFT JOIN journal_entries e ON e.id = t.entry_id
-       WHERE e.type IS DISTINCT FROM 'TRANSFER'
-          OR e.currency IS DISTINCT FROM t.currency
-          OR (SELECT count(*) FROM postings p WHERE p.entry_id = t.entry_id) <> 2
-          OR NOT EXISTS (
-               SELECT 1 FROM postings p
-                WHERE p.entry_id = t.entry_id AND p.direction = 'DEBIT'
-                  AND p.account_id = t.from_account_id
-                  AND p.amount_minor = t.amount_minor AND p.currency = t.currency)
-          OR NOT EXISTS (
-               SELECT 1 FROM postings p
-                WHERE p.entry_id = t.entry_id AND p.direction = 'CREDIT'
-                  AND p.account_id = t.to_account_id
-                  AND p.amount_minor = t.amount_minor AND p.currency = t.currency)
-       ORDER BY t.entry_id
-      """;
-
-  private static final String TRANSFER_ENTRY_WITHOUT_TRANSFER =
-      """
-      SELECT e.id
-        FROM journal_entries e
-       WHERE e.type = 'TRANSFER'
-         AND NOT EXISTS (SELECT 1 FROM transfers t WHERE t.entry_id = e.id)
-       ORDER BY e.id
-      """;
-
-  // Flip the original's directions; the result must be the reversal's postings, no more, no less.
-  // EXCEPT ALL keeps duplicates, so it is run both ways.
-  private static final String REVERSAL_NOT_MIRROR =
-      """
-      WITH flipped AS (
-        SELECT r.id AS reversal_id, p.account_id,
-               CASE p.direction WHEN 'DEBIT' THEN 'CREDIT' ELSE 'DEBIT' END AS direction,
-               p.amount_minor, p.currency
-          FROM journal_entries r
-          JOIN postings p ON p.entry_id = r.reverses_entry_id
-         WHERE r.type = 'REVERSAL'),
-      actual AS (
-        SELECT r.id AS reversal_id, p.account_id, p.direction, p.amount_minor, p.currency
-          FROM journal_entries r
-          JOIN postings p ON p.entry_id = r.id
-         WHERE r.type = 'REVERSAL')
-      SELECT reversal_id FROM (TABLE flipped EXCEPT ALL TABLE actual) missing
-      UNION
-      SELECT reversal_id FROM (TABLE actual EXCEPT ALL TABLE flipped) extra
-      ORDER BY reversal_id
-      """;
-
-  private static final String REVERSAL_OF_REVERSAL =
-      """
-      SELECT r.id
-        FROM journal_entries r
-        JOIN journal_entries original ON original.id = r.reverses_entry_id
-       WHERE original.type = 'REVERSAL'
-       ORDER BY r.id
-      """;
-
-  private static final String DEPOSIT_NOT_FROM_FUNDING =
-      """
-      SELECT e.id
-        FROM journal_entries e
-       WHERE e.type = 'DEPOSIT'
-         AND ((SELECT count(*) FROM postings p WHERE p.entry_id = e.id) <> 2
-              OR NOT EXISTS (
-                   SELECT 1 FROM postings p JOIN accounts a ON a.id = p.account_id
-                    WHERE p.entry_id = e.id AND p.direction = 'DEBIT'
-                      AND a.code = 'TEST_FUNDING')
-              OR NOT EXISTS (
-                   SELECT 1 FROM postings p JOIN accounts a ON a.id = p.account_id
-                    WHERE p.entry_id = e.id AND p.direction = 'CREDIT'
-                      AND a.kind = 'CUSTOMER'))
-       ORDER BY e.id
-      """;
-
-  // A stored result without a code means "completed".
-  private static final String RESULT_WITHOUT_ENTRY =
-      """
-      SELECT CAST(k.result ->> 'entryId' AS uuid) AS entry_id
-        FROM idempotency_keys k
-       WHERE k.result ->> 'code' IS NULL
-         AND NOT EXISTS (
-               SELECT 1 FROM journal_entries e
-                WHERE e.id = CAST(k.result ->> 'entryId' AS uuid))
-       ORDER BY entry_id
-      """;
-
-  private static final String ENTRY_WITHOUT_ONE_RESULT =
-      """
-      SELECT e.id
-        FROM journal_entries e
-        LEFT JOIN idempotency_keys k ON CAST(k.result ->> 'entryId' AS uuid) = e.id
-       GROUP BY e.id
-      HAVING count(k.caller_id) <> 1
-       ORDER BY e.id
-      """;
-
   private final JdbcClient jdbc;
   private final TransactionTemplate snapshot;
 
@@ -203,13 +116,14 @@ public class ReconciliationService {
   public ReconciliationReport reconcile() {
     ReconciliationReport report = snapshot.execute(status -> readReport());
     String summary =
-        "Reconciliation {}: {} accounts, {} entries; {} balance, {} currency,"
+        "Reconciliation {}: {} accounts, {} entries; {} balance, {} held, {} currency,"
             + " {} unbalanced entry, {} rule differences";
     Object[] values = {
       report.isClean() ? "clean" : "NOT CLEAN",
       report.accountsChecked(),
       report.entriesChecked(),
       report.balanceDifferences().size(),
+      report.heldDifferences().size(),
       report.currencyDifferences().size(),
       report.unbalancedEntries().size(),
       report.ruleViolations().size()
@@ -223,15 +137,6 @@ public class ReconciliationService {
   }
 
   private ReconciliationReport readReport() {
-    List<BalanceDifference> balances =
-        jdbc.sql(BALANCE_DIFFERENCES)
-            .query((row, n) ->
-                new BalanceDifference(
-                    row.getObject("id", UUID.class),
-                    row.getString("currency"),
-                    integer(row, "stored"),
-                    integer(row, "recomputed")))
-            .list();
     List<CurrencyDifference> currencies =
         jdbc.sql(CURRENCY_DIFFERENCES)
             .query((row, n) ->
@@ -255,24 +160,26 @@ public class ReconciliationService {
     return new ReconciliationReport(
         count("SELECT count(*) FROM accounts"),
         count("SELECT count(*) FROM journal_entries"),
-        balances,
+        balanceDifferences(BALANCE_DIFFERENCES),
+        balanceDifferences(HELD_DIFFERENCES),
         currencies,
         unbalanced,
         violations);
   }
 
-  private List<RuleViolation> violations(Rule rule) {
-    String sql =
-        switch (rule) {
-          case TRANSFER_MISMATCHES_POSTINGS -> TRANSFER_MISMATCHES_POSTINGS;
-          case TRANSFER_ENTRY_WITHOUT_TRANSFER -> TRANSFER_ENTRY_WITHOUT_TRANSFER;
-          case REVERSAL_NOT_MIRROR -> REVERSAL_NOT_MIRROR;
-          case REVERSAL_OF_REVERSAL -> REVERSAL_OF_REVERSAL;
-          case DEPOSIT_NOT_FROM_FUNDING -> DEPOSIT_NOT_FROM_FUNDING;
-          case RESULT_WITHOUT_ENTRY -> RESULT_WITHOUT_ENTRY;
-          case ENTRY_WITHOUT_ONE_RESULT -> ENTRY_WITHOUT_ONE_RESULT;
-        };
+  private List<BalanceDifference> balanceDifferences(String sql) {
     return jdbc.sql(sql)
+        .query((row, n) ->
+            new BalanceDifference(
+                row.getObject("id", UUID.class),
+                row.getString("currency"),
+                integer(row, "stored"),
+                integer(row, "recomputed")))
+        .list();
+  }
+
+  private List<RuleViolation> violations(Rule rule) {
+    return jdbc.sql(rule.sql())
         .query((row, n) -> new RuleViolation(rule, row.getObject(1, UUID.class)))
         .list();
   }

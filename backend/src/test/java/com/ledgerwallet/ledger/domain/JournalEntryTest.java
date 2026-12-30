@@ -123,6 +123,14 @@ class JournalEntryTest {
   }
 
   @Test
+  void aRefundCannotBeReversed() {
+    JournalEntry refund = JournalEntry.move(EntryType.REFUND, ALICE, BOB, usd(10));
+
+    assertThatThrownBy(() -> JournalEntry.reversalOf(UUID.randomUUID(), refund))
+        .isInstanceOf(IllegalArgumentException.class);
+  }
+
+  @Test
   void ordersAccountsAsPostgresDoesEvenWhenTheHighBitIsSet() {
     UUID lowest = UUID.fromString("00000000-0000-0000-0000-000000000001");
     UUID lowHalfHighBit = UUID.fromString("00000000-0000-0000-8000-000000000000");

@@ -1,6 +1,8 @@
 # Used by `make run`: only the demo's own lines, plus anything that goes wrong.
 spring:
   main:
+    # The demo calls the services directly and exits, so it needs neither a port nor Keycloak.
+    web-application-type: none
     banner-mode: "off"
 logging:
   level:

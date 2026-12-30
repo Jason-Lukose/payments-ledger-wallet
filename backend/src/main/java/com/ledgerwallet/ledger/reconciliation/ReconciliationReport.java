@@ -14,20 +14,24 @@ public record ReconciliationReport(
     long accountsChecked,
     long entriesChecked,
     List<BalanceDifference> balanceDifferences,
+    List<BalanceDifference> heldDifferences,
     List<CurrencyDifference> currencyDifferences,
     List<UnbalancedEntry> unbalancedEntries,
     List<RuleViolation> ruleViolations) {
 
   public boolean isClean() {
     return balanceDifferences.isEmpty()
+        && heldDifferences.isEmpty()
         && currencyDifferences.isEmpty()
         && unbalancedEntries.isEmpty()
         && ruleViolations.isEmpty();
   }
 
   /**
-   * An account whose stored balance is not credits minus debits of its postings. {@code stored} is
-   * null when the account has no balance row, which is a difference even with no postings.
+   * In {@code balanceDifferences}, an account whose stored balance is not credits minus debits of
+   * its postings. In {@code heldDifferences}, one whose stored held amount is not the sum of its
+   * ACTIVE holds as payer. {@code stored} is null when the account has no balance row, which is a
+   * balance difference even with no postings.
    */
   public record BalanceDifference(
       UUID accountId, String currency, BigInteger stored, BigInteger recomputed) {
@@ -46,20 +50,6 @@ public record ReconciliationReport(
   public record UnbalancedEntry(
       UUID entryId, long postingCount, BigInteger debits, BigInteger credits) {}
 
-  /** An entry that breaks a rule the database does not enforce. */
-  public record RuleViolation(Rule rule, UUID entryId) {}
-
-  public enum Rule {
-    /** A transfers row disagrees with its entry's type, accounts, amount or currency. */
-    TRANSFER_MISMATCHES_POSTINGS,
-    TRANSFER_ENTRY_WITHOUT_TRANSFER,
-    REVERSAL_NOT_MIRROR,
-    REVERSAL_OF_REVERSAL,
-    /** A deposit that is not exactly one TEST_FUNDING debit and one customer credit. */
-    DEPOSIT_NOT_FROM_FUNDING,
-    /** A stored result says money moved, but names an entry that does not exist. */
-    RESULT_WITHOUT_ENTRY,
-    /** An entry that no stored result, or more than one, says it completed. */
-    ENTRY_WITHOUT_ONE_RESULT
-  }
+  /** A row that breaks a rule. {@link Rule} says what the id is; mostly it is a journal entry. */
+  public record RuleViolation(Rule rule, UUID id) {}
 }

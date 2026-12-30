@@ -8,6 +8,7 @@ import com.ledgerwallet.ledger.service.MoneyResult.Code;
 import com.ledgerwallet.ledger.service.MoneyResult.Completed;
 import com.ledgerwallet.ledger.service.MoneyResult.Rejected;
 import java.sql.SQLException;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -18,6 +19,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.jdbc.support.JdbcTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 class IdempotencyIT extends ServiceTestBase {
 
@@ -78,6 +81,69 @@ class IdempotencyIT extends ServiceTestBase {
     assertThat(balanceOf(otherAccount)).isZero();
     assertThat(storedRecord(alice)).isEqualTo(stored);
     assertThat(transferService.transfer(original)).isEqualTo(first);
+  }
+
+  /** Milestone 1 stored results without the keys for fees and holds. */
+  @Test
+  void aResultStoredByMilestone1IsStillReplayed() {
+    TransferCommand command = new TransferCommand(alice, key, from, to, usd(100));
+    UUID entry = UUID.randomUUID();
+    UUID transfer = UUID.randomUUID();
+    storeAsMilestone1Did(
+        command,
+        """
+        {"code": null, "entryId": "%s", "transferId": "%s", "fromAccountId": "%s",
+         "toAccountId": "%s", "amountMinor": 100, "currency": "USD"}
+        """
+            .formatted(entry, transfer, from, to));
+
+    assertThat(transferService.transfer(command))
+        .isEqualTo(new Completed(entry, transfer, from, to, usd(100)));
+    assertThat(balanceOf(from)).isEqualTo(500);
+  }
+
+  @Test
+  void aRefusalStoredByMilestone1IsStillReplayed() {
+    TransferCommand command = new TransferCommand(alice, key, from, to, usd(100));
+    storeAsMilestone1Did(
+        command,
+        """
+        {"code": "INSUFFICIENT_FUNDS", "entryId": null, "transferId": null, "fromAccountId": null,
+         "toAccountId": null, "amountMinor": null, "currency": null}
+        """);
+
+    assertThat(transferService.transfer(command)).isEqualTo(new Rejected(Code.INSUFFICIENT_FUNDS));
+    assertThat(balanceOf(from)).isEqualTo(500);
+  }
+
+  private void storeAsMilestone1Did(TransferCommand command, String result) {
+    byte[] hash =
+        IdempotentExecutor.hash(
+            "TRANSFER",
+            List.of(
+                command.callerId().toString(),
+                command.fromAccountId().toString(),
+                command.toAccountId().toString(),
+                Long.toString(command.amount().minorUnits()),
+                command.amount().currency()));
+    // One statement cannot insert the row and set its result, and a row without one cannot commit.
+    new TransactionTemplate(new JdbcTransactionManager(dataSource))
+        .executeWithoutResult(status -> {
+          jdbc.sql(
+                  "INSERT INTO idempotency_keys (caller_id, idempotency_key, operation,"
+                      + " request_hash) VALUES (:caller, :key, 'TRANSFER', :hash)")
+              .param("caller", command.callerId())
+              .param("key", command.idempotencyKey())
+              .param("hash", hash)
+              .update();
+          jdbc.sql(
+                  "UPDATE idempotency_keys SET result = CAST(:result AS jsonb)"
+                      + " WHERE caller_id = :caller AND idempotency_key = :key")
+              .param("result", result)
+              .param("caller", command.callerId())
+              .param("key", command.idempotencyKey())
+              .update();
+        });
   }
 
   @Test

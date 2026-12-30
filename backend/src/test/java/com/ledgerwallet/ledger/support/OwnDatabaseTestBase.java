@@ -17,7 +17,8 @@ import org.springframework.test.context.DynamicPropertySource;
  * <p>The context is closed after each class. Otherwise Spring would reuse it, and its database, for
  * the next class.
  */
-@SpringBootTest
+// No web server: most tests call the services directly. ApiTestBase is for the ones that use HTTP.
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.NONE)
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 public abstract class OwnDatabaseTestBase {
 
