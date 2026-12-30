@@ -8,15 +8,20 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  * Limits for money transactions, set with {@code ledger.*} properties.
  *
  * @param lockTimeout how long one statement may wait for a lock before giving up
+ * @param idleTimeout how long an open transaction may sit with no statement running before
+ *     PostgreSQL ends it, so that a frozen application cannot hold its locks for ever
  */
 @ConfigurationProperties("ledger")
 public record LedgerProperties(
-    @DefaultValue("5s") Duration lockTimeout, @DefaultValue Retry retry) {
+    @DefaultValue("5s") Duration lockTimeout,
+    @DefaultValue("30s") Duration idleTimeout,
+    @DefaultValue Retry retry) {
 
   public LedgerProperties {
     // PostgreSQL counts in milliseconds, and 0 would mean "wait for ever".
-    if (lockTimeout.toMillis() < 1) {
-      throw new IllegalArgumentException("ledger.lock-timeout must be at least 1ms");
+    if (lockTimeout.toMillis() < 1 || idleTimeout.toMillis() < 1) {
+      throw new IllegalArgumentException(
+          "ledger.lock-timeout and ledger.idle-timeout must be at least 1ms");
     }
   }
 

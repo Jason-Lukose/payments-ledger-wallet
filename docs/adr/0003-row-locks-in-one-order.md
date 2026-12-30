@@ -16,13 +16,18 @@ in opposite directions can each hold the row the other needs, which is a deadloc
 Use `READ COMMITTED` and lock every balance row an operation needs in a single query, ordered by
 account id. Funds are checked only after the locks are held. All locking goes through
 `Ledger.lock`. PostgreSQL's order for UUIDs (unsigned bytes) is used, because Java's own UUID order
-is different.
+is different. A service locks first, to check funds; `Ledger.post` then asks for the same locks again.
+The transaction already holds them, so this waits for nothing. It is a safety net for a caller that
+forgot to lock.
+
+A transaction left idle for 30 seconds is ended by PostgreSQL, so a frozen application can't hold its
+locks forever.
 
 Deadlocks and serialization failures are still retried as whole transactions, with a limit and a
 random delay. A lost connection is **not** retried automatically: the commit may have happened, so
 the caller repeats the request with the same idempotency key.
 
 ## Downside accepted
-Correctness depends on every new code path using `Ledger.lock` once, for all its accounts. Operations
-on the same account run one at a time. Every deposit locks the `TEST_FUNDING` row, so deposits can't
-run in parallel.
+Correctness depends on every new code path locking all its accounts in its first `Ledger.lock` call.
+Operations on the same account run one at a time. Every deposit locks the `TEST_FUNDING` row, so
+deposits can't run in parallel.

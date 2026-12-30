@@ -217,6 +217,7 @@ class ConflictRetryIT extends ServiceTestBase {
   private static LedgerProperties settings(int maxAttempts, Duration lockTimeout) {
     return new LedgerProperties(
         lockTimeout,
+        Duration.ofSeconds(30),
         new LedgerProperties.Retry(maxAttempts, Duration.ofMillis(1), Duration.ofMillis(5)));
   }
 }

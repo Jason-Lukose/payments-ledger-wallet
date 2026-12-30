@@ -33,7 +33,9 @@ class Ledger {
    * missing from the result. All money code locks through this method: taking the locks in one
    * order (PostgreSQL's uuid order) is what stops two transfers from deadlocking each other.
    *
-   * <p>Ask for every account at once. A second call for further accounts would break the order.
+   * <p>Ask for every account at once. A later call for further accounts would break the order.
+   * Asking again for accounts already locked is harmless: {@link #post} does so, which keeps it
+   * safe even if a caller forgot to lock.
    */
   Map<UUID, LockedAccount> lock(Collection<UUID> accountIds) {
     requireTransaction();

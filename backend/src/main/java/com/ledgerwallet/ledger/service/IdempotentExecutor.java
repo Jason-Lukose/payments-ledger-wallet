@@ -39,12 +39,14 @@ class IdempotentExecutor {
   private final TransactionTemplate transaction;
   private final ConflictRetry retry;
   private final String lockTimeout;
+  private final String idleTimeout;
 
   IdempotentExecutor(
       JdbcClient jdbc, PlatformTransactionManager transactionManager, LedgerProperties properties) {
     this.jdbc = jdbc;
     this.retry = new ConflictRetry(properties.retry());
     this.lockTimeout = properties.lockTimeout().toMillis() + "ms";
+    this.idleTimeout = properties.idleTimeout().toMillis() + "ms";
     this.transaction = new TransactionTemplate(transactionManager);
     this.transaction.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
   }
@@ -87,9 +89,14 @@ class IdempotentExecutor {
   // One attempt, inside one transaction.
   private MoneyResult once(
       UUID callerId, String key, String operation, byte[] requestHash, Supplier<MoneyResult> work) {
-    // The third argument makes the setting last only until this transaction ends.
-    jdbc.sql("SELECT set_config('lock_timeout', :timeout, true)")
-        .param("timeout", lockTimeout)
+    // The third argument makes each setting last only until this transaction ends.
+    jdbc.sql(
+            """
+            SELECT set_config('lock_timeout', :lock, true)
+                   || set_config('idle_in_transaction_session_timeout', :idle, true)
+            """)
+        .param("lock", lockTimeout)
+        .param("idle", idleTimeout)
         .query(String.class)
         .single();
 
