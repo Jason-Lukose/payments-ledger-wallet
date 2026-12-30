@@ -1,0 +1,7 @@
+# Used by `make run`: only the demo's own lines, plus anything that goes wrong.
+spring:
+  main:
+    banner-mode: "off"
+logging:
+  level:
+    root: warn

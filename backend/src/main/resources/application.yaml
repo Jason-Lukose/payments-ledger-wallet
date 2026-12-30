@@ -9,6 +9,10 @@ spring:
     url: jdbc:postgresql://localhost:${LEDGER_DB_PORT:55432}/${LEDGER_DB_NAME:ledger}
     username: ledger_app
     password: ${LEDGER_APP_PASSWORD}
+    hikari:
+      data-source-properties:
+        # Otherwise a failed constraint puts the whole row, ids and balance, in the exception.
+        logServerErrorDetail: "false"
   flyway:
     # Migrations run as the schema owner, over a separate connection.
     url: ${spring.datasource.url}
