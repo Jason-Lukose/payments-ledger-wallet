@@ -1,9 +1,6 @@
 spring:
   application:
     name: ledger-backend
-  main:
-    # No HTTP until sign-in exists (Milestone 2), so no unauthenticated money endpoint ever runs.
-    web-application-type: none
   datasource:
     # The application connects as a role that cannot change the schema or rewrite posted entries.
     url: jdbc:postgresql://localhost:${LEDGER_DB_PORT:55432}/${LEDGER_DB_NAME:ledger}
@@ -18,3 +15,22 @@ spring:
     url: ${spring.datasource.url}
     user: ledger_owner
     password: ${LEDGER_OWNER_PASSWORD}
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: http://localhost:${KEYCLOAK_PORT:58080}/realms/ledger
+          # Without this the keys are looked up through the issuer on first use, and the accepted
+          # algorithms come from there too. Neither address is contacted at startup.
+          jwk-set-uri: ${spring.security.oauth2.resourceserver.jwt.issuer-uri}/protocol/openid-connect/certs
+          # Only what Keycloak signs with. "none" and shared-secret algorithms can never match.
+          jws-algorithms: RS256
+          audiences: ledger-api
+  web:
+    resources:
+      # There are no files to serve.
+      add-mappings: false
+server:
+  # Plain HTTP, so reachable from this machine only.
+  address: 127.0.0.1
+  port: ${LEDGER_API_PORT:58081}

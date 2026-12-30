@@ -43,7 +43,9 @@ import org.springframework.jdbc.core.simple.JdbcClient;
  * <p>Deadlock retries are turned off here. Locking in account-id order is meant to prevent
  * deadlocks altogether, and the default retries would hide it if that stopped working.
  */
-@SpringBootTest(properties = "ledger.retry.max-attempts=1")
+@SpringBootTest(
+    webEnvironment = SpringBootTest.WebEnvironment.NONE,
+    properties = "ledger.retry.max-attempts=1")
 class RandomTransfersIT extends OwnDatabaseTestBase {
 
   private static final long DEFAULT_SEED = 20_261_229L;
