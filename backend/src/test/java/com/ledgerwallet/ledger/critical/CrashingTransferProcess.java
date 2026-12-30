@@ -18,6 +18,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import javax.sql.DataSource;
 import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.boot.SpringApplication;
+import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.context.TypeExcludeFilter;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.core.type.classreading.MetadataReader;
@@ -84,6 +85,7 @@ public final class CrashingTransferProcess {
 
     AtomicBoolean armed = new AtomicBoolean();
     SpringApplication application = new SpringApplication(LedgerApplication.class);
+    application.setWebApplicationType(WebApplicationType.NONE);
     application.addInitializers(context -> prepare(context, point, pauseBeforeCommit, armed));
     try (ConfigurableApplicationContext context = application.run()) {
       armed.set(true); // start-up statements and commits are not the ones under test

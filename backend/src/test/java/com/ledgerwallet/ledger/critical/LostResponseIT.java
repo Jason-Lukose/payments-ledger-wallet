@@ -26,6 +26,7 @@ import javax.sql.DataSource;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.config.BeanPostProcessor;
+import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.ConfigurableApplicationContext;
@@ -77,6 +78,7 @@ class LostResponseIT extends OwnDatabaseTestBase {
     // A second application: new pool, new services, nothing in memory from the first.
     try (ConfigurableApplicationContext restarted =
         new SpringApplicationBuilder(LedgerApplication.class)
+            .web(WebApplicationType.NONE)
             .run(
                 "--spring.datasource.url=" + databaseUrl,
                 "--spring.datasource.password=" + APP_PASSWORD,

@@ -11,7 +11,8 @@ import org.testcontainers.utility.MountableFile;
  * Base class for tests that need real PostgreSQL. One container is shared by the whole test run and
  * is set up by the same role script as local development, so tests use the same two roles.
  */
-@SpringBootTest
+// No web server: most tests call the services directly. ApiTestBase is for the ones that use HTTP.
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.NONE)
 public abstract class PostgresTestBase {
 
   protected static final String OWNER_PASSWORD = UUID.randomUUID().toString();
