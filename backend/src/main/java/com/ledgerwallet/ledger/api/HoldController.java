@@ -19,6 +19,8 @@ import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Pattern;
 import java.time.Instant;
 import java.util.Optional;
@@ -31,6 +33,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
@@ -68,9 +71,9 @@ class HoldController {
 
   private final HoldService holds;
   private final Wallets wallets;
-  private final LedgerReads reads;
+  private final HoldReads reads;
 
-  HoldController(HoldService holds, Wallets wallets, LedgerReads reads) {
+  HoldController(HoldService holds, Wallets wallets, HoldReads reads) {
     this.holds = holds;
     this.wallets = wallets;
     this.reads = reads;
@@ -103,6 +106,39 @@ class HoldController {
               HoldChanged.class,
               hold -> HoldReceipt.of(hold, payee.get().person()));
         });
+  }
+
+  @Operation(
+      summary = "List the holds that you pay or receive, newest first",
+      description =
+          "For the next page, send nextCursor back unchanged as cursor, with the same status. Its"
+              + " format may change. No hold is repeated. Holds made after the first page are not"
+              + " included, and each page shows its holds as they are when it is read, so one that"
+              + " changes meanwhile can be missing from a list filtered by status. Start again"
+              + " without a cursor for the current list. An overdue hold counts as EXPIRED.")
+  @ApiResponse(
+      responseCode = "200",
+      content = @Content(schema = @Schema(implementation = HoldPage.class)))
+  @Refusals({ErrorCode.PROFILE_REQUIRED, ErrorCode.VALIDATION_FAILED})
+  @GetMapping("/v1/holds")
+  ResponseEntity<?> listHolds(
+      @AuthenticationPrincipal Caller caller,
+      @RequestParam(required = false) HoldStatus status,
+      @RequestParam(defaultValue = "20") @Min(1) @Max(100) int limit,
+      @RequestParam(required = false) @Pattern(regexp = AccountController.UUID_FORMAT)
+          String cursor) {
+    return wallets.withOwn(
+        caller,
+        wallet ->
+            reads
+                .page(
+                    caller.id(),
+                    wallet,
+                    status,
+                    cursor == null ? null : UUID.fromString(cursor),
+                    limit)
+                .<ResponseEntity<?>>map(ResponseEntity::ok)
+                .orElseGet(() -> ErrorCode.VALIDATION_FAILED.problem().response()));
   }
 
   @Operation(summary = "Read a hold that you pay or receive")

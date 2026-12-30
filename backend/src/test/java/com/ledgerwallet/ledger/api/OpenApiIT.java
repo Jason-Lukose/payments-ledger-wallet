@@ -98,7 +98,7 @@ class OpenApiIT extends ApiTestBase {
 
     List<Map<String, Map<String, Object>>> responses =
         JsonPath.read(document, "$.paths.*.*.responses");
-    assertThat(responses).hasSize(13);
+    assertThat(responses).hasSize(14);
     for (Map<String, Map<String, Object>> byStatus : responses) {
       assertThat(byStatus).containsKeys("200", "400", "401", "500", "503");
       byStatus.forEach((status, response) ->

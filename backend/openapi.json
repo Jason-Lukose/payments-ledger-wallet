@@ -440,6 +440,101 @@
       }
     },
     "/v1/holds" : {
+      "get" : {
+        "description" : "For the next page, send nextCursor back unchanged as cursor, with the same status. Its format may change. No hold is repeated. Holds made after the first page are not included, and each page shows its holds as they are when it is read, so one that changes meanwhile can be missing from a list filtered by status. Start again without a cursor for the current list. An overdue hold counts as EXPIRED.",
+        "operationId" : "listHolds",
+        "parameters" : [ {
+          "in" : "query",
+          "name" : "status",
+          "required" : false,
+          "schema" : {
+            "type" : "string",
+            "enum" : [ "ACTIVE", "CAPTURED", "RELEASED", "EXPIRED" ]
+          }
+        }, {
+          "in" : "query",
+          "name" : "limit",
+          "required" : false,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int32",
+            "default" : 20,
+            "maximum" : 100,
+            "minimum" : 1
+          }
+        }, {
+          "in" : "query",
+          "name" : "cursor",
+          "required" : false,
+          "schema" : {
+            "type" : "string",
+            "pattern" : "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/HoldPage"
+                }
+              }
+            },
+            "description" : "OK"
+          },
+          "400" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiProblem"
+                }
+              }
+            },
+            "description" : "MALFORMED_REQUEST, VALIDATION_FAILED"
+          },
+          "401" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiProblem"
+                }
+              }
+            },
+            "description" : "UNAUTHENTICATED"
+          },
+          "422" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiProblem"
+                }
+              }
+            },
+            "description" : "PROFILE_REQUIRED"
+          },
+          "500" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiProblem"
+                }
+              }
+            },
+            "description" : "INTERNAL_ERROR"
+          },
+          "503" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiProblem"
+                }
+              }
+            },
+            "description" : "SERVICE_UNAVAILABLE, SIGN_IN_UNAVAILABLE"
+          }
+        },
+        "summary" : "List the holds that you pay or receive, newest first"
+      },
       "post" : {
         "operationId" : "createHold",
         "parameters" : [ {
@@ -1606,6 +1701,21 @@
           }
         },
         "required" : [ "amountMinor", "createdAt", "currency", "expiresAt", "holdId", "role", "status" ]
+      },
+      "HoldPage" : {
+        "type" : "object",
+        "properties" : {
+          "items" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/HoldDetails"
+            }
+          },
+          "nextCursor" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "items" ]
       },
       "HoldReceipt" : {
         "type" : "object",
