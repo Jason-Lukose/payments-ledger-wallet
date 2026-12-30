@@ -76,6 +76,7 @@ class HoldReads {
   // walk back through everyone's holds, as described in ActivityReads. A list of one account hides
   // that. The pairs used there would not do here: they make PostgreSQL expect a large part of the
   // table, and with a status to filter by it then no longer prefers the index.
+  // A filtered page may still read all of this one account's holds, if few of them match.
   private static String newest(String accountColumn) {
     return """
     SELECT * FROM holds
