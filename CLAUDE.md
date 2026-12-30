@@ -9,7 +9,7 @@ always right, and suspicious transfers are stopped before money moves.
 Milestone: 2 (Secure API), complete on 2026-12-30. Evidence: `docs/results/milestone-2/acceptance.md`.
 Done: the ledger core (Milestone 1), holds, refunds, fees, sign-in through Keycloak, ownership checks,
 the HTTP API, rate limits, private logs, an independent security review and its fixes.
-Next: Milestone 3 (iOS app). It needs a plan and approval first. Before a physical iPhone connects,
+Next: Milestone 3 (iOS app), in progress: `docs/plans/milestone-3.md`. Before a physical iPhone connects (Milestone 5),
 replace the demo passwords, and settle HTTPS and a connection limit per address.
 Known issues: see "Known limitations" in `README.md`.
 
