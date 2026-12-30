@@ -4,7 +4,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.ledgerwallet.ledger.reconciliation.ReconciliationReport.BalanceDifference;
 import com.ledgerwallet.ledger.reconciliation.ReconciliationReport.CurrencyDifference;
-import com.ledgerwallet.ledger.reconciliation.ReconciliationReport.Rule;
 import com.ledgerwallet.ledger.reconciliation.ReconciliationReport.RuleViolation;
 import com.ledgerwallet.ledger.reconciliation.ReconciliationReport.UnbalancedEntry;
 import com.ledgerwallet.ledger.support.PostgresTestBase;
@@ -14,6 +13,9 @@ import java.math.BigInteger;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import javax.sql.DataSource;
@@ -43,12 +45,18 @@ class ReconciliationIT extends PostgresTestBase {
   private static final UUID REVERSAL = id(13);
   private static final UUID BAD = id(20);
   private static final UUID BAD_2 = id(21);
+  private static final UUID HOLD = id(30);
+
+  // Switches off triggers and foreign keys, which would otherwise refuse most corrupted rows.
+  private static final String UNGUARDED = "SET session_replication_role = replica";
 
   @Autowired ReconciliationService applicationService;
 
   private DataSource owner;
   private DataSource app;
   private ReconciliationService service;
+  private UUID funding;
+  private UUID feeIncome;
 
   /** A migrated ledger with a deposit, a transfer, and a second transfer that was reversed. */
   @BeforeEach
@@ -61,11 +69,8 @@ class ReconciliationIT extends PostgresTestBase {
     service = new ReconciliationService(app);
 
     execute(owner, customer(ALICE), balanceRow(ALICE), customer(BOB), balanceRow(BOB));
-    UUID funding =
-        JdbcClient.create(owner)
-            .sql("SELECT id FROM accounts WHERE code = 'TEST_FUNDING'")
-            .query(UUID.class)
-            .single();
+    funding = systemAccount("TEST_FUNDING");
+    feeIncome = systemAccount("FEE_INCOME");
     execute(
         owner,
         entry(DEPOSIT, "DEPOSIT", null),
@@ -169,7 +174,7 @@ class ReconciliationIT extends PostgresTestBase {
   void unbalancedAndShortEntriesAreReported() throws SQLException {
     execute(
         owner,
-        "SET session_replication_role = replica",
+        UNGUARDED,
         entry(BAD, "DEPOSIT", null),
         posting(BAD, ALICE, "DEBIT", 10),
         posting(BAD, BOB, "CREDIT", 9),
@@ -187,11 +192,7 @@ class ReconciliationIT extends PostgresTestBase {
 
   @Test
   void anEntryWithOnePostingIsReported() throws SQLException {
-    execute(
-        owner,
-        "SET session_replication_role = replica",
-        entry(BAD, "DEPOSIT", null),
-        posting(BAD, ALICE, "DEBIT", 10));
+    execute(owner, UNGUARDED, entry(BAD, "DEPOSIT", null), posting(BAD, ALICE, "DEBIT", 10));
 
     assertThat(service.reconcile().unbalancedEntries())
         .containsExactly(new UnbalancedEntry(BAD, 1, number(10), number(0)));
@@ -211,7 +212,7 @@ class ReconciliationIT extends PostgresTestBase {
     execute(
         owner,
         // Needed only for the currency case, which a foreign key would otherwise refuse.
-        "SET session_replication_role = replica",
+        UNGUARDED,
         customer(CAROL),
         entry(BAD, type, null),
         posting(BAD, ALICE, "DEBIT", 30),
@@ -322,13 +323,366 @@ class ReconciliationIT extends PostgresTestBase {
   void aReversalOfAReversalIsReported() throws SQLException {
     execute(
         owner,
-        "SET session_replication_role = replica",
+        UNGUARDED,
         entry(BAD, "REVERSAL", REVERSAL),
         posting(BAD, ALICE, "DEBIT", 50),
         posting(BAD, BOB, "CREDIT", 50));
 
     assertThat(service.reconcile().ruleViolations())
-        .containsExactly(new RuleViolation(Rule.REVERSAL_OF_REVERSAL, BAD));
+        .containsExactly(new RuleViolation(Rule.REVERSAL_OF_IRREVERSIBLE, BAD));
+  }
+
+  // Held amounts
+
+  @Test
+  void aHeldAmountThatIsNotTheActiveHoldsIsReportedWithBothNumbers() throws SQLException {
+    execute(
+        owner,
+        UNGUARDED,
+        hold(HOLD, ALICE, BOB, 40),
+        holdResult(HOLD, "ACTIVE"),
+        addToHeld(ALICE, 47),
+        // Bob's finished hold no longer counts, but his balance still says it does.
+        finishedHold(id(31), BOB, ALICE, 60, "RELEASED", null, null),
+        holdResult(id(31), "ACTIVE"),
+        holdResult(id(31), "RELEASED"),
+        addToHeld(BOB, 60));
+
+    ReconciliationReport report = service.reconcile();
+
+    assertThat(report.isClean()).isFalse();
+    assertThat(report.heldDifferences())
+        .containsExactly(
+            new BalanceDifference(ALICE, "USD", number(47), number(40)),
+            new BalanceDifference(BOB, "USD", number(60), number(0)));
+    assertThat(report.balanceDifferences()).isEmpty();
+    assertThat(report.currencyDifferences()).isEmpty();
+    assertThat(report.unbalancedEntries()).isEmpty();
+    assertThat(report.ruleViolations()).isEmpty();
+  }
+
+  @Test
+  void anOverdueHoldThatIsStillActiveIsNotADifference() throws SQLException {
+    execute(
+        owner,
+        UNGUARDED,
+        hold(HOLD, ALICE, BOB, 40),
+        "UPDATE holds SET created_at = created_at - interval '30 days',"
+            + " expires_at = expires_at - interval '30 days'",
+        holdResult(HOLD, "ACTIVE"),
+        addToHeld(ALICE, 40));
+
+    ReconciliationReport report = service.reconcile();
+
+    assertThat(report.isClean()).as(report.toString()).isTrue();
+  }
+
+  // Stored results
+
+  @Test
+  void aHoldResultWithNoHoldIsReported() throws SQLException {
+    execute(owner, holdResult(HOLD, "ACTIVE"));
+
+    assertOnly(Rule.RESULT_WITHOUT_ENTRY, HOLD);
+  }
+
+  @Test
+  void aSuccessThatNamesNothingIsReportedByItsCaller() throws SQLException {
+    execute(owner, storedResult("'code', NULL").replace("uuidv7()", "'" + ALICE + "'"));
+
+    assertOnly(Rule.RESULT_WITHOUT_ENTRY, ALICE);
+  }
+
+  @Test
+  void aFeeResultWithNoEntryIsReported() throws SQLException {
+    execute(
+        owner,
+        entryWithoutResult(BAD, "DEPOSIT", null),
+        move(BAD, funding, ALICE, 10),
+        resultWithFee(BAD, BAD_2));
+
+    assertOnly(Rule.RESULT_WITHOUT_ENTRY, BAD_2);
+  }
+
+  @Test
+  void aFeeResultThatNamesAnotherKindOfEntryIsReported() throws SQLException {
+    execute(
+        owner,
+        entryWithoutResult(BAD, "DEPOSIT", null),
+        move(BAD, funding, ALICE, 10),
+        entryWithoutResult(BAD_2, "DEPOSIT", null),
+        move(BAD_2, funding, ALICE, 10),
+        resultWithFee(BAD, BAD_2));
+
+    assertOnly(Rule.RESULT_WITHOUT_ENTRY, BAD_2);
+  }
+
+  @Test
+  void aFeeThatTheTransfersResultDoesNotMentionIsReported() throws SQLException {
+    execute(
+        owner,
+        entryWithoutResult(BAD, "FEE", null),
+        move(BAD, ALICE, feeIncome, 3),
+        fee(BAD, TRANSFER));
+
+    assertOnly(Rule.ENTRY_WITHOUT_ONE_RESULT, BAD);
+  }
+
+  @Test
+  void aFeeThatTwoResultsMentionIsReported() throws SQLException {
+    execute(
+        owner,
+        entry(BAD, "FEE", null),
+        move(BAD, ALICE, feeIncome, 3),
+        fee(BAD, TRANSFER),
+        entryWithoutResult(BAD_2, "DEPOSIT", null),
+        move(BAD_2, funding, ALICE, 10),
+        resultWithFee(BAD_2, BAD));
+
+    assertOnly(Rule.ENTRY_WITHOUT_ONE_RESULT, BAD);
+  }
+
+  @Test
+  void anEntryWhoseOnlyResultSaysItWasRefusedIsReported() throws SQLException {
+    execute(
+        owner,
+        entryWithoutResult(BAD, "DEPOSIT", null),
+        move(BAD, funding, ALICE, 10),
+        storedResult("'code', 'INVALID_AMOUNT', 'entryId', '%s'".formatted(BAD)));
+
+    assertOnly(Rule.ENTRY_WITHOUT_ONE_RESULT, BAD);
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "ACTIVE, 0, 0, 0", // nobody was told about it
+    "ACTIVE, 2, 0, 0", // two requests claim it
+    "ACTIVE, 1, 1, 0", // someone was told it was released
+    "RELEASED, 1, 0, 0",
+    "RELEASED, 1, 2, 0",
+    "RELEASED, 0, 1, 0",
+    "EXPIRED, 1, 1, 0",
+    "EXPIRED, 1, 0, 1" // nobody requests an expiry
+  })
+  void aHoldWhoseResultsDoNotFitItIsReported(String status, int created, int released, int expired)
+      throws SQLException {
+    List<String> sql = new ArrayList<>(List.of(UNGUARDED));
+    if (status.equals("ACTIVE")) {
+      sql.add(hold(HOLD, ALICE, BOB, 40));
+      sql.add(addToHeld(ALICE, 40));
+    } else {
+      sql.add(finishedHold(HOLD, ALICE, BOB, 40, status, null, null));
+    }
+    sql.addAll(Collections.nCopies(created, holdResult(HOLD, "ACTIVE")));
+    sql.addAll(Collections.nCopies(released, holdResult(HOLD, "RELEASED")));
+    sql.addAll(Collections.nCopies(expired, holdResult(HOLD, "EXPIRED")));
+    execute(owner, sql.toArray(String[]::new));
+
+    assertOnly(Rule.HOLD_WITHOUT_ITS_RESULTS, HOLD);
+  }
+
+  // Captures
+
+  // The entry always moves 30 from Alice to Bob; each hold disagrees with it in one way.
+  @ParameterizedTest
+  @CsvSource({
+    "1, 2, 31", // amount
+    "3, 2, 30", // payer
+    "1, 3, 30", // payee
+    "2, 1, 30" // direction
+  })
+  void aCaptureThatDisagreesWithItsHoldIsReported(int payer, int payee, long captured)
+      throws SQLException {
+    execute(
+        owner,
+        UNGUARDED,
+        customer(CAROL),
+        balanceRow(CAROL),
+        entry(BAD, "CAPTURE", null),
+        move(BAD, ALICE, BOB, 30),
+        finishedHold(HOLD, id(payer), id(payee), 40, "CAPTURED", captured, BAD),
+        holdResult(HOLD, "ACTIVE"));
+
+    assertOnly(Rule.CAPTURE_MISMATCHES_HOLD, BAD);
+  }
+
+  @Test
+  void aCaptureWhoseHoldIsNotCapturedIsReported() throws SQLException {
+    execute(
+        owner,
+        entry(BAD, "CAPTURE", null),
+        move(BAD, ALICE, BOB, 30),
+        hold(HOLD, ALICE, BOB, 30),
+        holdResult(HOLD, "ACTIVE"),
+        addToHeld(ALICE, 30));
+
+    assertOnly(Rule.CAPTURE_MISMATCHES_HOLD, BAD);
+  }
+
+  @Test
+  void aCaptureWithExtraPostingsIsReported() throws SQLException {
+    execute(
+        owner,
+        UNGUARDED,
+        entry(BAD, "CAPTURE", null),
+        move(BAD, ALICE, BOB, 30),
+        move(BAD, ALICE, BOB, 1),
+        finishedHold(HOLD, ALICE, BOB, 40, "CAPTURED", 30L, BAD),
+        holdResult(HOLD, "ACTIVE"));
+
+    assertOnly(Rule.CAPTURE_MISMATCHES_HOLD, BAD);
+  }
+
+  @Test
+  void aHoldCapturedByAnotherKindOfEntryIsReported() throws SQLException {
+    execute(
+        owner,
+        UNGUARDED,
+        finishedHold(HOLD, ALICE, BOB, 200, "CAPTURED", 200L, TRANSFER),
+        holdResult(HOLD, "ACTIVE"));
+
+    assertOnly(Rule.CAPTURE_MISMATCHES_HOLD, TRANSFER);
+  }
+
+  // Refunds. The transfer moved 200 from Alice to Bob, so a refund debits Bob and credits Alice.
+
+  @ParameterizedTest
+  @CsvSource({
+    "2, 1, 29", // amount
+    "1, 2, 30", // not flipped
+    "3, 1, 30", // wrong payer
+    "2, 3, 30" // wrong payee
+  })
+  void aRefundThatDoesNotFitItsTransferIsReported(int from, int to, long amount)
+      throws SQLException {
+    execute(
+        owner,
+        customer(CAROL),
+        balanceRow(CAROL),
+        // So that Carol has something to pay with.
+        entry(BAD_2, "DEPOSIT", null),
+        move(BAD_2, funding, CAROL, 50),
+        entry(BAD, "REFUND", null),
+        move(BAD, id(from), id(to), amount),
+        refund(BAD, TRANSFER, 30));
+
+    assertOnly(Rule.REFUND_MISMATCHES_TRANSFER, BAD);
+  }
+
+  @Test
+  void aRefundEntryWithoutARefundRowIsReported() throws SQLException {
+    execute(owner, entry(BAD, "REFUND", null), move(BAD, BOB, ALICE, 30));
+
+    assertOnly(Rule.REFUND_MISMATCHES_TRANSFER, BAD);
+  }
+
+  @Test
+  void aRefundWithExtraPostingsIsReported() throws SQLException {
+    execute(
+        owner,
+        entry(BAD, "REFUND", null),
+        move(BAD, BOB, ALICE, 30),
+        move(BAD, BOB, ALICE, 1),
+        refund(BAD, TRANSFER, 30));
+
+    assertOnly(Rule.REFUND_MISMATCHES_TRANSFER, BAD);
+  }
+
+  @Test
+  void aRefundRowOnAnotherKindOfEntryIsReported() throws SQLException {
+    execute(owner, UNGUARDED, refund(DEPOSIT, TRANSFER, 30));
+
+    assertOnly(Rule.REFUND_MISMATCHES_TRANSFER, DEPOSIT);
+  }
+
+  @Test
+  void refundsOfMoreThanTheTransferAreReported() throws SQLException {
+    execute(
+        owner,
+        UNGUARDED,
+        entry(BAD, "REFUND", null),
+        move(BAD, BOB, ALICE, 150),
+        refund(BAD, TRANSFER, 150));
+    assertThat(service.reconcile().isClean()).isTrue();
+
+    execute(
+        owner,
+        UNGUARDED,
+        entry(id(22), "DEPOSIT", null),
+        move(id(22), funding, BOB, 1),
+        entry(BAD_2, "REFUND", null),
+        move(BAD_2, BOB, ALICE, 51),
+        refund(BAD_2, TRANSFER, 51));
+
+    assertOnly(Rule.REFUNDS_EXCEED_TRANSFER, TRANSFER);
+  }
+
+  @Test
+  void aTransferBothRefundedAndReversedIsReported() throws SQLException {
+    execute(
+        owner,
+        UNGUARDED,
+        entry(BAD, "REFUND", null),
+        move(BAD, BOB, ALICE, 20),
+        refund(BAD, MISTAKE, 20));
+
+    assertOnly(Rule.TRANSFER_REFUNDED_AND_REVERSED, MISTAKE);
+  }
+
+  @Test
+  void aReversalOfARefundIsReported() throws SQLException {
+    execute(
+        owner,
+        UNGUARDED,
+        entry(BAD_2, "REFUND", null),
+        move(BAD_2, BOB, ALICE, 20),
+        refund(BAD_2, TRANSFER, 20),
+        entry(BAD, "REVERSAL", BAD_2),
+        move(BAD, ALICE, BOB, 20));
+
+    assertOnly(Rule.REVERSAL_OF_IRREVERSIBLE, BAD);
+  }
+
+  // Fees. Alice sent the transfer, so she pays, and only FEE_INCOME receives.
+
+  @Test
+  void aFeeEntryWithoutATransferIsReported() throws SQLException {
+    execute(owner, entry(BAD, "FEE", null), move(BAD, ALICE, feeIncome, 3));
+
+    assertOnly(Rule.FEE_MISMATCHES_TRANSFER, BAD);
+  }
+
+  @Test
+  void aFeeChargedToTheRecipientIsReported() throws SQLException {
+    execute(owner, entry(BAD, "FEE", null), move(BAD, BOB, feeIncome, 3), fee(BAD, TRANSFER));
+
+    assertOnly(Rule.FEE_MISMATCHES_TRANSFER, BAD);
+  }
+
+  @Test
+  void aFeePaidToACustomerIsReported() throws SQLException {
+    execute(owner, entry(BAD, "FEE", null), move(BAD, ALICE, BOB, 3), fee(BAD, TRANSFER));
+
+    assertOnly(Rule.FEE_MISMATCHES_TRANSFER, BAD);
+  }
+
+  @Test
+  void aFeeWithExtraPostingsIsReported() throws SQLException {
+    execute(
+        owner,
+        entry(BAD, "FEE", null),
+        move(BAD, ALICE, feeIncome, 3),
+        move(BAD, ALICE, feeIncome, 1),
+        fee(BAD, TRANSFER));
+
+    assertOnly(Rule.FEE_MISMATCHES_TRANSFER, BAD);
+  }
+
+  @Test
+  void aFeeRowOnAnotherKindOfEntryIsReported() throws SQLException {
+    execute(owner, UNGUARDED, fee(DEPOSIT, TRANSFER));
+
+    assertOnly(Rule.FEE_MISMATCHES_TRANSFER, DEPOSIT);
   }
 
   @Test
@@ -361,6 +715,29 @@ class ReconciliationIT extends PostgresTestBase {
     ReconciliationReport after = service.reconcile();
     assertThat(after.isClean()).as(after.toString()).isTrue();
     assertThat(after.entriesChecked()).isEqualTo(5);
+  }
+
+  /** The run reports this one violation and no difference of any other kind. */
+  private void assertOnly(Rule rule, UUID id) {
+    ReconciliationReport report = service.reconcile();
+    assertThat(report)
+        .isEqualTo(
+            new ReconciliationReport(
+                report.accountsChecked(),
+                report.entriesChecked(),
+                List.of(),
+                List.of(),
+                List.of(),
+                List.of(),
+                List.of(new RuleViolation(rule, id))));
+  }
+
+  private UUID systemAccount(String code) {
+    return JdbcClient.create(owner)
+        .sql("SELECT id FROM accounts WHERE code = ?")
+        .param(code)
+        .query(UUID.class)
+        .single();
   }
 
   private static DataSource beforeSecondStatement(
@@ -447,11 +824,23 @@ class ReconciliationIT extends PostgresTestBase {
   }
 
   private static String storedResult(UUID entry) {
+    return storedResult("'entryId', '%s'".formatted(entry));
+  }
+
+  private static String resultWithFee(UUID entry, UUID feeEntry) {
+    return storedResult("'entryId', '%s', 'feeEntryId', '%s'".formatted(entry, feeEntry));
+  }
+
+  private static String holdResult(UUID hold, String status) {
+    return storedResult("'holdId', '%s', 'holdStatus', '%s'".formatted(hold, status));
+  }
+
+  /** A stored result with only these JSON keys and values. A missing key reads as null. */
+  private static String storedResult(String keysAndValues) {
     return ("INSERT INTO idempotency_keys"
             + " (caller_id, idempotency_key, operation, request_hash, result)"
-            + " VALUES (uuidv7(), 'test', 'TEST', sha256('test'),"
-            + " jsonb_build_object('entryId', '%s'))")
-        .formatted(entry);
+            + " VALUES (uuidv7(), 'test', 'TEST', sha256('test'), jsonb_build_object(%s))")
+        .formatted(keysAndValues);
   }
 
   private static String entryWithoutResult(UUID entry, String type, UUID reverses) {
@@ -470,5 +859,56 @@ class ReconciliationIT extends PostgresTestBase {
             + " (from_account_id, to_account_id, amount_minor, currency, status, entry_id)"
             + " VALUES ('%s', '%s', %d, 'USD', 'COMPLETED', '%s')")
         .formatted(from, to, amount, entry);
+  }
+
+  /** Both postings and both balances, as one string of statements. */
+  private static String move(UUID entry, UUID from, UUID to, long amount) {
+    return String.join(
+        ";",
+        posting(entry, from, "DEBIT", amount),
+        posting(entry, to, "CREDIT", amount),
+        addToBalance(from, -amount),
+        addToBalance(to, amount));
+  }
+
+  private static String addToHeld(UUID account, long delta) {
+    return "UPDATE account_balances SET held_minor = held_minor + %d WHERE account_id = '%s'"
+        .formatted(delta, account);
+  }
+
+  private static String hold(UUID hold, UUID payer, UUID payee, long amount) {
+    return ("INSERT INTO holds"
+            + " (id, payer_account_id, payee_account_id, amount_minor, currency, expires_at)"
+            + " VALUES ('%s', '%s', '%s', %d, 'USD', now() + interval '7 days')")
+        .formatted(hold, payer, payee, amount);
+  }
+
+  /** Needs {@link #UNGUARDED}: a trigger makes every hold start ACTIVE. */
+  private static String finishedHold(
+      UUID hold, UUID payer, UUID payee, long amount, String status, Long captured, UUID entry) {
+    return ("INSERT INTO holds (id, payer_account_id, payee_account_id, amount_minor, currency,"
+            + " expires_at, status, captured_minor, capture_entry_id, finished_at)"
+            + " VALUES ('%s', '%s', '%s', %d, 'USD', now() + interval '7 days', '%s', %s, %s,"
+            + " now())")
+        .formatted(
+            hold,
+            payer,
+            payee,
+            amount,
+            status,
+            captured,
+            entry == null ? "NULL" : "'" + entry + "'");
+  }
+
+  private static String refund(UUID entry, UUID transferEntry, long amount) {
+    return ("INSERT INTO refunds (transfer_id, entry_id, amount_minor, currency)"
+            + " SELECT id, '%s', %d, 'USD' FROM transfers WHERE entry_id = '%s'")
+        .formatted(entry, amount, transferEntry);
+  }
+
+  private static String fee(UUID entry, UUID transferEntry) {
+    return ("INSERT INTO transfer_fees (transfer_id, entry_id, currency)"
+            + " SELECT id, '%s', 'USD' FROM transfers WHERE entry_id = '%s'")
+        .formatted(entry, transferEntry);
   }
 }
