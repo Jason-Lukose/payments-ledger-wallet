@@ -13,14 +13,21 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
- * The only code that locks balances and writes the journal. Every method must run inside the
- * caller's transaction, so that a failure at any step rolls back all of it.
+ * The only code that locks and changes balances, including held money, and writes the journal.
+ * Every method must run inside the caller's transaction, so that a failure at any step rolls back
+ * all of it.
  */
 @Component
 class Ledger {
 
   /** A balance row this transaction holds a lock on. {@code ownerId} is null on system accounts. */
-  record LockedAccount(UUID id, UUID ownerId, Money balance) {}
+  record LockedAccount(UUID id, UUID ownerId, Money balance, Money held) {
+
+    /** What the owner can spend. Every funds check uses this, so held money is not spent twice. */
+    Money available() {
+      return balance.minus(held);
+    }
+  }
 
   private final JdbcClient jdbc;
 
@@ -43,7 +50,7 @@ class Ledger {
     return jdbc
         .sql(
             """
-            SELECT b.account_id, a.owner_id, b.balance_minor, b.currency
+            SELECT b.account_id, a.owner_id, b.balance_minor, b.held_minor, b.currency
               FROM account_balances b
               JOIN accounts a ON a.id = b.account_id
              WHERE b.account_id IN (:ids)
@@ -55,7 +62,8 @@ class Ledger {
             new LockedAccount(
                 row.getObject("account_id", UUID.class),
                 row.getObject("owner_id", UUID.class),
-                new Money(row.getLong("balance_minor"), row.getString("currency"))))
+                new Money(row.getLong("balance_minor"), row.getString("currency")),
+                new Money(row.getLong("held_minor"), row.getString("currency"))))
         .list()
         .stream()
         .collect(Collectors.toMap(LockedAccount::id, Function.identity()));
@@ -114,6 +122,44 @@ class Ledger {
             .update());
 
     return entryId;
+  }
+
+  /** Reserves money in an account that is already locked. It stays in the balance. */
+  void reserve(UUID accountId, Money amount) {
+    changeHeld(accountId, amount);
+  }
+
+  /**
+   * Makes reserved money available again. A capture must do this before it posts its entry:
+   * PostgreSQL checks after each statement that no more is held than the account has.
+   */
+  void unreserve(UUID accountId, Money amount) {
+    changeHeld(accountId, amount.negated());
+  }
+
+  private void changeHeld(UUID accountId, Money change) {
+    requireTransaction();
+    jdbc.sql(
+            """
+            UPDATE account_balances
+               SET held_minor = held_minor + :change, updated_at = now()
+             WHERE account_id = :account
+            """)
+        .param("change", change.minorUnits())
+        .param("account", accountId)
+        .update();
+  }
+
+  /**
+   * Ask only after locking the entry's accounts. A simultaneous reversal needs the same locks, so
+   * it has committed by then, and under READ COMMITTED this new statement sees it.
+   */
+  boolean isReversed(UUID entryId) {
+    return jdbc.sql(
+            "SELECT EXISTS (SELECT 1 FROM journal_entries WHERE reverses_entry_id = :entry)")
+        .param("entry", entryId)
+        .query(Boolean.class)
+        .single();
   }
 
   private static void requireTransaction() {
