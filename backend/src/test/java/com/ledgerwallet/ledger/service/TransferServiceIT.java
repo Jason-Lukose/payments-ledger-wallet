@@ -31,7 +31,7 @@ class TransferServiceIT extends ServiceTestBase {
 
   @Test
   void depositCreditsTheCallersOwnAccount() {
-    MoneyResult result = transferService.deposit(new DepositCommand(bob, to, usd(70)));
+    MoneyResult result = transferService.deposit(new DepositCommand(bob, newKey(), to, usd(70)));
 
     assertThat(result)
         .isInstanceOfSatisfying(
@@ -46,18 +46,19 @@ class TransferServiceIT extends ServiceTestBase {
 
   @Test
   void depositIntoSomeoneElsesAccountIsRefused() {
-    assertThat(transferService.deposit(new DepositCommand(alice, to, usd(70))))
+    assertThat(transferService.deposit(new DepositCommand(alice, newKey(), to, usd(70))))
         .isEqualTo(new Rejected(Code.ACCOUNT_NOT_FOUND));
     assertThat(balanceOf(to)).isZero();
   }
 
   @Test
   void depositInTheWrongOrAnUnfundedCurrencyIsRefused() {
-    assertThat(transferService.deposit(new DepositCommand(bob, to, new Money(70, "EUR"))))
+    assertThat(transferService.deposit(new DepositCommand(bob, newKey(), to, new Money(70, "EUR"))))
         .isEqualTo(new Rejected(Code.CURRENCY_MISMATCH));
 
     UUID euros = accountService.openAccount(bob, "EUR");
-    assertThat(transferService.deposit(new DepositCommand(bob, euros, new Money(70, "EUR"))))
+    assertThat(
+            transferService.deposit(new DepositCommand(bob, newKey(), euros, new Money(70, "EUR"))))
         .isEqualTo(new Rejected(Code.UNSUPPORTED_CURRENCY));
   }
 
@@ -122,7 +123,8 @@ class TransferServiceIT extends ServiceTestBase {
   void zeroAndNegativeAmountsAreRefused(long cents) {
     assertRefused(Code.INVALID_AMOUNT, transfer(alice, from, to, usd(cents)));
     assertRefused(
-        Code.INVALID_AMOUNT, transferService.deposit(new DepositCommand(alice, from, usd(cents))));
+        Code.INVALID_AMOUNT,
+        transferService.deposit(new DepositCommand(alice, newKey(), from, usd(cents))));
   }
 
   @Test
@@ -149,7 +151,8 @@ class TransferServiceIT extends ServiceTestBase {
   }
 
   private MoneyResult transfer(UUID caller, UUID source, UUID destination, Money amount) {
-    return transferService.transfer(new TransferCommand(caller, source, destination, amount));
+    return transferService.transfer(
+        new TransferCommand(caller, newKey(), source, destination, amount));
   }
 
   private void assertRefused(Code code, MoneyResult result) {

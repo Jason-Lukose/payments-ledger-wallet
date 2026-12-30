@@ -7,7 +7,6 @@ import com.ledgerwallet.ledger.domain.EntryType;
 import com.ledgerwallet.ledger.domain.JournalEntry;
 import com.ledgerwallet.ledger.domain.Money;
 import com.ledgerwallet.ledger.support.InterceptedDataSource;
-import com.ledgerwallet.ledger.support.PostgresTestBase;
 import java.sql.SQLException;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -16,19 +15,15 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.support.JdbcTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /** A failure at any step of posting an entry leaves no rows behind and no balance changed. */
-class PostEntryIT extends PostgresTestBase {
+class PostEntryIT extends ServiceTestBase {
 
   // Journal entry, two postings, two balance updates.
   private static final int WRITES = 5;
-
-  @Autowired DataSource dataSource;
-  @Autowired JdbcClient jdbc;
 
   private UUID from;
   private UUID to;
@@ -39,19 +34,19 @@ class PostEntryIT extends PostgresTestBase {
         jdbc.sql("SELECT id FROM accounts WHERE code = 'TEST_FUNDING' AND currency = 'USD'")
             .query(UUID.class)
             .single();
-    to = openAccount();
+    to = openAccount(UUID.randomUUID());
   }
 
   @Test
   void postsTheEntryAndUpdatesBothBalances() {
-    long fundingBefore = balance(from);
+    long fundingBefore = balanceOf(from);
     AtomicInteger writes = new AtomicInteger();
 
     UUID entry = post(sql -> countWrite(sql, writes));
 
     assertThat(writes).hasValue(WRITES);
-    assertThat(balance(to)).isEqualTo(100);
-    assertThat(balance(from)).isEqualTo(fundingBefore - 100);
+    assertThat(balanceOf(to)).isEqualTo(100);
+    assertThat(balanceOf(from)).isEqualTo(fundingBefore - 100);
     assertThat(
             jdbc.sql("SELECT count(*) FROM postings WHERE entry_id = :id")
                 .param("id", entry)
@@ -88,18 +83,68 @@ class PostEntryIT extends PostgresTestBase {
     assertThatThrownBy(() -> ledger.post(entry())).isInstanceOf(IllegalStateException.class);
   }
 
+  // Key, journal entry, two postings, two balances, transfer row, stored result, then commit.
+  @ParameterizedTest
+  @ValueSource(ints = {1, 2, 3, 4, 5, 6, 7, 8, 9})
+  void aFailureAtAnyStepOfATransferLeavesNothingAndTheKeyUnused(int failingStep) {
+    UUID owner = UUID.randomUUID();
+    UUID source = openFunded(owner, 500);
+    TransferCommand command = new TransferCommand(owner, newKey(), source, to, usd(100));
+    AtomicInteger steps = new AtomicInteger();
+    long entries = count("journal_entries");
+    long postings = count("postings");
+
+    TransferService failing =
+        serviceOver(sql -> {
+          boolean step = sql.equals("COMMIT") || countsAsWrite(sql);
+          if (step && steps.incrementAndGet() == failingStep) {
+            throw new SQLException("injected failure", "XX000");
+          }
+        });
+    assertThatThrownBy(() -> failing.transfer(command)).hasStackTraceContaining("injected failure");
+
+    assertThat(count("journal_entries")).isEqualTo(entries);
+    assertThat(count("postings")).isEqualTo(postings);
+    assertThat(transfersFrom(source)).isZero();
+    assertThat(balanceOf(source)).isEqualTo(500);
+    assertThat(balanceOf(to)).isZero();
+    assertThat(
+            jdbc.sql("SELECT count(*) FROM idempotency_keys WHERE idempotency_key = :key")
+                .param("key", command.idempotencyKey())
+                .query(Long.class)
+                .single())
+        .isZero();
+  }
+
+  @Test
+  void aTransferHasExactlyTheStepsInjectedAbove() {
+    UUID owner = UUID.randomUUID();
+    UUID source = openFunded(owner, 500);
+    AtomicInteger steps = new AtomicInteger();
+
+    serviceOver(
+            sql -> {
+              if (sql.equals("COMMIT") || countsAsWrite(sql)) {
+                steps.incrementAndGet();
+              }
+            })
+        .transfer(new TransferCommand(owner, newKey(), source, to, usd(100)));
+
+    assertThat(steps).hasValue(9);
+  }
+
   private void assertNothingChangedBy(InterceptedDataSource.Hook hook) {
     long entries = count("journal_entries");
     long postings = count("postings");
-    long fromBefore = balance(from);
-    long toBefore = balance(to);
+    long fromBefore = balanceOf(from);
+    long toBefore = balanceOf(to);
 
     assertThatThrownBy(() -> post(hook)).hasStackTraceContaining("injected failure");
 
     assertThat(count("journal_entries")).isEqualTo(entries);
     assertThat(count("postings")).isEqualTo(postings);
-    assertThat(balance(from)).isEqualTo(fromBefore);
-    assertThat(balance(to)).isEqualTo(toBefore);
+    assertThat(balanceOf(from)).isEqualTo(fromBefore);
+    assertThat(balanceOf(to)).isEqualTo(toBefore);
   }
 
   private UUID post(InterceptedDataSource.Hook hook) {
@@ -113,30 +158,12 @@ class PostEntryIT extends PostgresTestBase {
     return JournalEntry.move(EntryType.DEPOSIT, from, to, new Money(100, "USD"));
   }
 
+  private static boolean countsAsWrite(String sql) {
+    return sql.startsWith("INSERT") || sql.startsWith("UPDATE");
+  }
+
   private static int countWrite(String sql, AtomicInteger writes) {
-    boolean write = sql.startsWith("INSERT") || sql.startsWith("UPDATE");
-    return write ? writes.incrementAndGet() : 0;
-  }
-
-  private UUID openAccount() {
-    UUID id = UUID.randomUUID();
-    jdbc.sql(
-            "INSERT INTO accounts (id, owner_id, kind, currency)"
-                + " VALUES (:id, :owner, 'CUSTOMER', 'USD')")
-        .param("id", id)
-        .param("owner", UUID.randomUUID())
-        .update();
-    jdbc.sql("INSERT INTO account_balances (account_id, currency) VALUES (:id, 'USD')")
-        .param("id", id)
-        .update();
-    return id;
-  }
-
-  private long balance(UUID account) {
-    return jdbc.sql("SELECT balance_minor FROM account_balances WHERE account_id = :id")
-        .param("id", account)
-        .query(Long.class)
-        .single();
+    return countsAsWrite(sql) ? writes.incrementAndGet() : 0;
   }
 
   private long count(String table) {

@@ -21,6 +21,8 @@ public sealed interface MoneyResult {
     CURRENCY_MISMATCH,
     UNSUPPORTED_CURRENCY,
     SAME_ACCOUNT,
-    INVALID_AMOUNT
+    INVALID_AMOUNT,
+    /** The key was already used for a different request. Never stored. */
+    IDEMPOTENCY_KEY_REUSED
   }
 }

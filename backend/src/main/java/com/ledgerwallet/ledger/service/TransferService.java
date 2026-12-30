@@ -13,34 +13,49 @@ import java.util.Map;
 import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.TransactionDefinition;
-import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * Deposits and transfers. Each one locks the balances, decides under those locks whether to refuse,
- * and only then writes.
+ * Deposits and transfers. Each runs once per idempotency key (see {@link IdempotentExecutor}),
+ * locks the balances, decides under those locks whether to refuse, and only then writes.
  */
 @Service
 public class TransferService {
 
   private final JdbcClient jdbc;
   private final Ledger ledger;
-  private final TransactionTemplate transaction;
+  private final IdempotentExecutor executor;
 
-  TransferService(JdbcClient jdbc, Ledger ledger, PlatformTransactionManager transactionManager) {
+  TransferService(JdbcClient jdbc, Ledger ledger, IdempotentExecutor executor) {
     this.jdbc = jdbc;
     this.ledger = ledger;
-    this.transaction = new TransactionTemplate(transactionManager);
-    this.transaction.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+    this.executor = executor;
   }
 
   public MoneyResult deposit(DepositCommand command) {
-    return transaction.execute(status -> depositLocked(command));
+    return executor.execute(
+        command.callerId(),
+        command.idempotencyKey(),
+        "DEPOSIT",
+        List.of(
+            command.callerId().toString(),
+            command.accountId().toString(),
+            Long.toString(command.amount().minorUnits()),
+            command.amount().currency()),
+        () -> depositLocked(command));
   }
 
   public MoneyResult transfer(TransferCommand command) {
-    return transaction.execute(status -> transferLocked(command));
+    return executor.execute(
+        command.callerId(),
+        command.idempotencyKey(),
+        "TRANSFER",
+        List.of(
+            command.callerId().toString(),
+            command.fromAccountId().toString(),
+            command.toAccountId().toString(),
+            Long.toString(command.amount().minorUnits()),
+            command.amount().currency()),
+        () -> transferLocked(command));
   }
 
   private MoneyResult depositLocked(DepositCommand command) {
