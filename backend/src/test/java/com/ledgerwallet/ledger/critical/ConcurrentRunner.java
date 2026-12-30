@@ -65,8 +65,7 @@ final class ConcurrentRunner {
     }
   }
 
-  private static <T> List<T> results(List<Future<T>> futures)
-      throws InterruptedException, TimeoutException {
+  private static <T> List<T> results(List<Future<T>> futures) throws InterruptedException {
     long deadline = System.nanoTime() + LIMIT.toNanos();
     List<T> results = new ArrayList<>();
     Throwable first = null;
@@ -77,17 +76,32 @@ final class ConcurrentRunner {
       } catch (ExecutionException e) {
         failed++;
         first = first == null ? e.getCause() : first;
+      } catch (TimeoutException e) {
+        // Keep the failures seen so far: they usually say why the rest are slow.
+        throw new AssertionError(
+            "not finished after "
+                + LIMIT.toSeconds()
+                + "s; "
+                + failed
+                + " tasks had failed; first cause: "
+                + rootCause(first),
+            first);
       }
     }
     if (first != null) {
-      Throwable root = first;
-      while (root.getCause() != null) {
-        root = root.getCause();
-      }
       throw new AssertionError(
-          failed + " of " + futures.size() + " tasks failed; first cause: " + root, first);
+          failed + " of " + futures.size() + " tasks failed; first cause: " + rootCause(first),
+          first);
     }
     return results;
+  }
+
+  private static Throwable rootCause(Throwable failure) {
+    Throwable root = failure;
+    while (root != null && root.getCause() != null) {
+      root = root.getCause();
+    }
+    return root;
   }
 
   interface Step {
