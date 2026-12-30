@@ -2,6 +2,7 @@ package com.ledgerwallet.ledger.web;
 
 import jakarta.servlet.RequestDispatcher;
 import jakarta.servlet.http.HttpServletRequest;
+import java.io.IOException;
 import org.springframework.boot.webmvc.error.ErrorController;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.authentication.AuthenticationServiceException;
@@ -22,6 +23,13 @@ class ContainerErrorController implements ErrorController {
       // Keycloak's keys could not be fetched. The token may be fine, so this is not a 401.
       return ApiExceptionHandler.logged(ErrorCode.SIGN_IN_UNAVAILABLE.problem(), unavailable)
           .response();
+    }
+    if (failure instanceof IOException) {
+      // The connection to the client failed while its request was being read. Tomcat sends that
+      // here
+      // even though Spring already answered it. Not logged: a phone losing its signal is no fault
+      // of the server. An IOException inside a controller goes to ApiExceptionHandler instead.
+      return ErrorCode.MALFORMED_REQUEST.problem().response();
     }
     if (failure instanceof Throwable unexpected) {
       return ApiExceptionHandler.logged(ErrorCode.INTERNAL_ERROR.problem(), unexpected).response();

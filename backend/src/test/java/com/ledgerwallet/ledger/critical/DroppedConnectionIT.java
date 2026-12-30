@@ -207,7 +207,9 @@ class DroppedConnectionIT extends OwnDatabaseTestBase {
       client.getOutputStream().write(whole, 0, whole.length - request.body().length() / 2);
       client.shutdownOutput();
       assertThat(new String(client.getInputStream().readAllBytes(), UTF_8))
-          .matches("(?s)HTTP/1.1 [45].*"); // which error hardly matters: nobody usually reads it
+          .startsWith(
+              "HTTP/1.1 400 ") // not a 500, which would log an error for each bad connection
+          .contains("MALFORMED_REQUEST");
     }
 
     assertThat(state()).isEqualTo(before);
