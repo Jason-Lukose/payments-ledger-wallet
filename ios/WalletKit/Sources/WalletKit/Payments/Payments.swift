@@ -229,7 +229,7 @@ public final class Payments {
     if retryAtOnce, !isFixed { return }
 
     let time =
-      retryAfter.map { min($0, Self.longestRetryAfter) }
+      retryAfter.map { max(.seconds(1), min($0, Self.longestRetryAfter)) }
       ?? timing.wait(afterFailures: failures)
     let sleep = Task { [timing] in
       // It only fails when cancelled, which means: go on now.
