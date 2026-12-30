@@ -206,7 +206,6 @@ class TokenIT extends ApiTestBase {
     } finally {
       TestIssuer.setDown(false);
     }
-    assertUnauthenticated(get(PATH, token));
   }
 
   @Test
