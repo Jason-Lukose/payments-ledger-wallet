@@ -168,6 +168,20 @@ class SignInIT {
     assertThat(page.body()).contains("Invalid parameter: redirect_uri");
   }
 
+  // Otherwise a user could change the display name that senders check before paying.
+  @ParameterizedTest
+  @ValueSource(strings = {"account", "account-console"})
+  void theBuiltInAccountPagesAreOff(String client) {
+    Map<String, String> request = WalletSignIn.authorizationRequest(Pkce.create());
+    request.put("client_id", client);
+    request.put("redirect_uri", TestKeycloak.issuer() + "/account/");
+
+    Page page = wallet.open(request);
+
+    assertThat(page.status()).isEqualTo(400);
+    assertThat(page.body()).contains("Client disabled");
+  }
+
   @Test
   void aWrongPasswordIsRefused() {
     Page loginPage = wallet.open(WalletSignIn.authorizationRequest(Pkce.create()));

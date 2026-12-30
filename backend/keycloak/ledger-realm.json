@@ -111,6 +111,24 @@
       ]
     },
     {
+      "clientId": "account",
+      "description": "Built-in page where users edit their own name. Senders rely on it, so off.",
+      "enabled": false,
+      "publicClient": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": ["/realms/ledger/account/*"]
+    },
+    {
+      "clientId": "account-console",
+      "description": "Built-in page where users edit their own name. Senders rely on it, so off.",
+      "enabled": false,
+      "publicClient": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": ["/realms/ledger/account/*"]
+    },
+    {
       "clientId": "admin-cli",
       "description": "Built in, and allows password sign-in by default. Not used in this realm, so off.",
       "enabled": false,
