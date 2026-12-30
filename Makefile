@@ -33,10 +33,11 @@ setup: .env doctor ## Create .env and check tools
 build: ## Compile and package, without tests
 	$(MVN) package -DskipTests
 
-run: setup ## Start PostgreSQL, migrate, and run the app
+run: setup ## Start PostgreSQL, migrate, and run the demo
 	docker compose up -d --wait postgres
-	$(MAKE) build
-	"$(JAVA_HOME)/bin/java" -jar backend/target/ledger-backend.jar
+	cd backend && ./mvnw -B -ntp -q package -DskipTests
+	@echo
+	@"$(JAVA_HOME)/bin/java" -jar backend/target/ledger-backend.jar --spring.profiles.active=demo
 
 test: ## Run all tests, or one class with T=ClassName
 ifdef T
