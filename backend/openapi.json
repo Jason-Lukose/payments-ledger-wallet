@@ -101,7 +101,7 @@
     },
     "/v1/accounts/{id}/activity" : {
       "get" : {
-        "description" : "For the next page, send nextCursor back unchanged as cursor. Its format may change.",
+        "description" : "For the next page, send nextCursor back unchanged as cursor, with the same types. Its format may change. Repeat type to see several types; without it you see all.",
         "operationId" : "getActivity",
         "parameters" : [ {
           "in" : "path",
@@ -110,6 +110,20 @@
           "schema" : {
             "type" : "string",
             "format" : "uuid"
+          }
+        }, {
+          "in" : "query",
+          "name" : "type",
+          "required" : false,
+          "schema" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string",
+              "enum" : [ "DEPOSIT", "TRANSFER", "REVERSAL", "CAPTURE", "REFUND", "FEE" ]
+            },
+            "maxItems" : 2147483647,
+            "minItems" : 1,
+            "uniqueItems" : true
           }
         }, {
           "in" : "query",

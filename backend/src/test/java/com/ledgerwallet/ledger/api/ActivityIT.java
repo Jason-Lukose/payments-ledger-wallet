@@ -3,6 +3,7 @@ package com.ledgerwallet.ledger.api;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.jayway.jsonpath.JsonPath;
+import com.ledgerwallet.ledger.domain.EntryType;
 import com.ledgerwallet.ledger.support.TestIssuer;
 import java.net.http.HttpResponse;
 import java.sql.Connection;
@@ -12,11 +13,15 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -106,6 +111,69 @@ class ActivityIT extends WalletTestBase {
     assertThat(page(alice, "?limit=21")).containsOnlyKeys("items");
   }
 
+  /** Every combination of types, in every page size, against the whole history. */
+  @Test
+  void everyPageSizeGivesTheSameFilteredHistory() {
+    User alice = newUser("Alice", 1_000);
+    User bob = newUser("Bob", 1_000);
+    for (int cents = 1; cents <= 3; cents++) {
+      String transfer =
+          id(post(alice, "/v1/transfers", newKey(), payment(bob, cents)), "transferId");
+      ok(post(bob, "/v1/transfers/" + transfer + "/refunds", newKey(), amount(1)));
+      String hold = id(post(alice, "/v1/holds", newKey(), payment(bob, cents)), "holdId");
+      ok(post(bob, "/v1/holds/" + hold + "/capture", newKey(), amount(cents)));
+      reverse(latestEntry(alice));
+      ok(post(alice, "/v1/deposits", newKey(), amount(cents)));
+    }
+
+    List<Map<String, Object>> all = history(alice, 100);
+    assertThat(all)
+        .extracting(item -> item.get("type"))
+        .contains((Object[]) names(EntryType.values()));
+    for (Set<String> types : combinations()) {
+      List<Map<String, Object>> expected =
+          all.stream().filter(item -> types.contains(item.get("type").toString())).toList();
+      for (int limit : List.of(1, 2, 3, 7, 100)) {
+        assertThat(history(alice, limit, filter(types)))
+            .as("%s, limit %d", types, limit)
+            .isEqualTo(expected);
+      }
+    }
+    assertThat(history(bob, 2, "&type=FEE")).as("only the sender pays a fee").isEmpty();
+  }
+
+  private static String[] names(EntryType... types) {
+    return Stream.of(types).map(EntryType::name).toArray(String[]::new);
+  }
+
+  private static String filter(Set<String> types) {
+    return types.stream().map(type -> "&type=" + type).collect(Collectors.joining());
+  }
+
+  /** All 63 sets of one or more types. */
+  private static List<Set<String>> combinations() {
+    String[] names = names(EntryType.values());
+    return IntStream.range(1, 1 << names.length)
+        .mapToObj(bits ->
+            IntStream.range(0, names.length)
+                .filter(i -> (bits >> i & 1) == 1)
+                .mapToObj(i -> names[i])
+                .collect(Collectors.toSet()))
+        .toList();
+  }
+
+  @Test
+  void aCursorOfAnotherTypeStillMarksItsPosition() {
+    User alice = newUser("Alice", 5);
+    ok(post(alice, "/v1/transfers", newKey(), payment(newUser("Bob"), 1)));
+    ok(post(alice, "/v1/deposits", newKey(), amount(6)));
+    String transfer = latestEntry(alice, "TRANSFER");
+
+    assertThat(items(page(alice, "?type=DEPOSIT&cursor=" + transfer)))
+        .extracting(item -> item.get("amountMinor"))
+        .containsExactly(5);
+  }
+
   @Test
   void anEmptyHistory() {
     assertThat(page(newUser("Alice"), "")).isEqualTo(Map.of("items", List.of()));
@@ -114,7 +182,7 @@ class ActivityIT extends WalletTestBase {
   /**
    * Reads all pages again and again while four threads move money in and out. Entries that are
    * newer than the first page may be missing, but nothing between its first and the account's
-   * oldest.
+   * oldest. The same goes for a list of only the fees and deposits.
    */
   @Test
   void noGapsOrRepeatsWhileMoneyIsMoving() throws Exception {
@@ -122,6 +190,8 @@ class ActivityIT extends WalletTestBase {
     User bob = newUser("Bob", 100_000);
     AtomicBoolean stop = new AtomicBoolean();
     List<List<String>> readings = new ArrayList<>();
+    List<List<String>> filteredReadings = new ArrayList<>();
+    String filter = "&type=FEE&type=DEPOSIT";
     try (ExecutorService threads = Executors.newFixedThreadPool(4)) {
       List<Future<?>> movers = new ArrayList<>();
       for (int i = 0; i < 4; i++) {
@@ -137,6 +207,7 @@ class ActivityIT extends WalletTestBase {
       try {
         for (int i = 0; i < 25; i++) {
           readings.add(entryIds(history(alice, 7)));
+          filteredReadings.add(entryIds(history(alice, 7, filter)));
         }
       } finally {
         stop.set(true);
@@ -146,7 +217,20 @@ class ActivityIT extends WalletTestBase {
       }
     }
 
-    List<String> complete = entryIds(history(alice, 100));
+    List<Map<String, Object>> complete = history(alice, 100);
+    assertNoGapsOrRepeats(readings, entryIds(complete));
+    assertNoGapsOrRepeats(
+        filteredReadings,
+        entryIds(
+            complete.stream()
+                .filter(item -> Set.of("FEE", "DEPOSIT").contains(item.get("type").toString()))
+                .toList()));
+    for (User user : List.of(alice, bob)) {
+      assertBalance(user, sum(history(user, 100)), 0);
+    }
+  }
+
+  private static void assertNoGapsOrRepeats(List<List<String>> readings, List<String> complete) {
     assertThat(complete).doesNotHaveDuplicates();
     assertThat(readings.getLast().size())
         .as("money moved")
@@ -154,9 +238,6 @@ class ActivityIT extends WalletTestBase {
     for (List<String> reading : readings) {
       int newest = complete.indexOf(reading.getFirst());
       assertThat(reading).isEqualTo(complete.subList(newest, complete.size()));
-    }
-    for (User user : List.of(alice, bob)) {
-      assertBalance(user, sum(history(user, 100)), 0);
     }
   }
 
@@ -169,19 +250,23 @@ class ActivityIT extends WalletTestBase {
         "cursor=",
         "cursor=nonsense",
         "cursor=1-1-1-1-1",
-        "cursor=00000000-0000-0000-0000-000000000000"
+        "cursor=00000000-0000-0000-0000-000000000000",
+        "type=",
+        "type=&type=FEE"
       })
-  void aBadLimitOrCursorIsRefused(String query) {
+  void aBadLimitOrCursorOrAnEmptyTypeIsRefused(String query) {
     User alice = newUser("Alice", 5);
 
     refused(activity(alice, alice, "?" + query), 400, "VALIDATION_FAILED");
   }
 
-  @Test
-  void aLimitThatIsNotANumberIsRefused() {
+  @ParameterizedTest
+  @ValueSource(
+      strings = {"limit=ten", "type=HOLD", "type=transfer", "type=TRANSFER&type=HOLD", "type=0"})
+  void aLimitOrTypeThatDoesNotExistIsRefused(String query) {
     User alice = newUser("Alice", 5);
 
-    refused(activity(alice, alice, "?limit=ten"), 400, "MALFORMED_REQUEST");
+    refused(activity(alice, alice, "?" + query), 400, "MALFORMED_REQUEST");
   }
 
   @Test
@@ -197,30 +282,42 @@ class ActivityIT extends WalletTestBase {
     refused(noCursor, 400, "VALIDATION_FAILED");
 
     assertThat(activity(mallory, alice, "").body()).isEqualTo(noAccount.body());
+    assertThat(activity(mallory, alice, "?type=DEPOSIT").body()).isEqualTo(noAccount.body());
     assertThat(activity(mallory, alice, "?cursor=" + cursor).body()).isEqualTo(noAccount.body());
     assertThat(activity(mallory, mallory, "?cursor=" + cursor).body()).isEqualTo(noCursor.body());
   }
 
   /**
    * An account that has been quiet while others were busy: the case where PostgreSQL is tempted to
-   * walk back through everyone's postings until it has found enough of this account's.
+   * walk back through everyone's postings until it has found enough of this account's. A filter by
+   * a type that hardly exists tempts it to start from the entries instead.
    */
   @Test
   void aPageReadsOnlyItsOwnPostings() throws SQLException {
     User alice = newUser("Alice");
     addDeposits(alice, 5_000);
     addDeposits(newUser("Bob"), 15_000);
+
+    assertReadsOnlyItsOwnPostings(ActivityReads.PAGE, alice, List.of());
+    for (List<String> types : List.of(List.of("DEPOSIT"), List.of("CAPTURE", "REFUND"))) {
+      assertReadsOnlyItsOwnPostings(ActivityReads.FILTERED_PAGE, alice, types);
+    }
+  }
+
+  private void assertReadsOnlyItsOwnPostings(String query, User user, List<String> types) {
     String plan =
         String.join(
             "\n",
-            jdbc.sql("EXPLAIN " + ActivityReads.PAGE)
-                .param("account", alice.account())
+            jdbc.sql("EXPLAIN " + query)
+                .param("account", user.account())
                 .param("before", Long.MAX_VALUE)
+                .param("types", types)
                 .param("limit", 21)
                 .query(String.class)
                 .list());
 
     assertThat(plan)
+        .as("types %s", types)
         .contains("Index Scan Backward using postings_account_id_id_idx on postings")
         .doesNotContain("postings_pkey", "Seq Scan on postings", "Seq Scan on journal_entries");
   }
@@ -280,16 +377,25 @@ class ActivityIT extends WalletTestBase {
     return ok(activity(user, user, query));
   }
 
-  /** Follows the cursors to the end. */
   private List<Map<String, Object>> history(User user, int limit) {
+    return history(user, limit, "");
+  }
+
+  /** Follows the cursors to the end. */
+  private List<Map<String, Object>> history(User user, int limit, String filter) {
     List<Map<String, Object>> all = new ArrayList<>();
-    String next = "?limit=" + limit;
+    String next = "?limit=" + limit + filter;
     while (next != null) {
       Map<String, Object> page = page(user, next);
-      assertThat(items(page)).hasSizeBetween(1, limit);
-      all.addAll(items(page));
       Object cursor = page.get("nextCursor");
-      next = cursor == null ? null : "?limit=" + limit + "&cursor=" + cursor;
+      // A page that promises another is full, and only a history with nothing in it is empty.
+      if (cursor != null) {
+        assertThat(items(page)).hasSize(limit);
+      } else if (!all.isEmpty()) {
+        assertThat(items(page)).isNotEmpty();
+      }
+      all.addAll(items(page));
+      next = cursor == null ? null : "?limit=" + limit + filter + "&cursor=" + cursor;
     }
     return all;
   }

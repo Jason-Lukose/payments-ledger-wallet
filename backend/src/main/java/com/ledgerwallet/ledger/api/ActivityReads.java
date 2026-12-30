@@ -4,7 +4,9 @@ import com.ledgerwallet.ledger.domain.EntryType;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import org.jspecify.annotations.Nullable;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 
@@ -30,7 +32,7 @@ class ActivityReads {
   // Each join then finds at most one row per posting, by a unique key. The other side is the
   // entry's only other posting: every entry has one debit and one credit. A reversal shows the ids
   // of what it reversed.
-  static final String PAGE =
+  private static final String QUERY =
       """
       SELECT e.id AS entry_id, e.type, e.created_at, page.currency,
              CASE page.direction WHEN 'CREDIT' THEN page.amount_minor
@@ -38,7 +40,7 @@ class ActivityReads {
              person.username, person.display_name,
              coalesce(t.id, r.transfer_id, f.transfer_id) AS transfer_id, h.id AS hold_id
         FROM (SELECT * FROM postings
-               WHERE account_id = ANY (ARRAY[:account]) AND id < :before
+               WHERE account_id = ANY (ARRAY[:account]) AND id < :before %s
                ORDER BY account_id DESC, id DESC
                LIMIT :limit) page
         JOIN journal_entries e ON e.id = page.entry_id
@@ -52,18 +54,33 @@ class ActivityReads {
        ORDER BY page.id DESC
       """;
 
+  static final String PAGE = QUERY.formatted("");
+
+  // Inside the page, so that the limit counts only what matches. The type is looked up for one
+  // posting at a time, while walking back through this account's. With a join, PostgreSQL read
+  // every
+  // entry in the ledger when the type was rare. This way a rare type costs at most a walk through
+  // all of this one account's postings.
+  static final String FILTERED_PAGE =
+      QUERY.formatted(
+          "AND (SELECT type FROM journal_entries WHERE id = postings.entry_id) IN (:types)");
+
   private final JdbcClient jdbc;
 
   ActivityReads(JdbcClient jdbc) {
     this.jdbc = jdbc;
   }
 
-  /** {@code cursor} is null for the first page. Empty if it is not from this account's history. */
-  Optional<Activity> page(UUID accountId, UUID cursor, int limit) {
+  /**
+   * {@code types} is empty for all of them, and {@code cursor} is null for the first page. Empty if
+   * the cursor is not from this account's history. Its type does not matter: it only marks a
+   * position.
+   */
+  Optional<Activity> page(UUID accountId, Set<EntryType> types, @Nullable UUID cursor, int limit) {
     // An id that is never reached, instead of a second query without the condition.
     Optional<Long> before =
         cursor == null ? Optional.of(Long.MAX_VALUE) : positionOf(accountId, cursor);
-    return before.map(position -> read(accountId, position, limit));
+    return before.map(position -> read(accountId, types, position, limit));
   }
 
   // The cursor is the entry id of the last item, which the client has anyway. The posting id would
@@ -76,11 +93,12 @@ class ActivityReads {
         .optional();
   }
 
-  private Activity read(UUID accountId, long before, int limit) {
+  private Activity read(UUID accountId, Set<EntryType> types, long before, int limit) {
     List<Activity.ActivityItem> items =
-        jdbc.sql(PAGE)
+        jdbc.sql(types.isEmpty() ? PAGE : FILTERED_PAGE)
             .param("account", accountId)
             .param("before", before)
+            .param("types", types.stream().map(EntryType::name).toList())
             .param("limit", limit + 1) // one more, to know whether there is another page
             .query((row, n) ->
                 new Activity.ActivityItem(

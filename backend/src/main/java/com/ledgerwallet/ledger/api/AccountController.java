@@ -1,5 +1,6 @@
 package com.ledgerwallet.ledger.api;
 
+import com.ledgerwallet.ledger.domain.EntryType;
 import com.ledgerwallet.ledger.security.Caller;
 import com.ledgerwallet.ledger.web.ErrorCode;
 import com.ledgerwallet.ledger.web.Refusals;
@@ -9,7 +10,10 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -44,11 +48,13 @@ class AccountController {
   }
 
   // The cursor is text here because Spring reads an empty one as none. The client would get the
-  // first page again, and might never stop.
+  // first page again, and might never stop. An empty type is refused for the same reason: it would
+  // count as no filter.
   @Operation(
       summary = "Read the history of your own account, newest first",
       description =
-          "For the next page, send nextCursor back unchanged as cursor. Its format may change.")
+          "For the next page, send nextCursor back unchanged as cursor, with the same types. Its"
+              + " format may change. Repeat type to see several types; without it you see all.")
   @ApiResponse(
       responseCode = "200",
       content = @Content(schema = @Schema(implementation = Activity.class)))
@@ -57,6 +63,7 @@ class AccountController {
   ResponseEntity<?> getActivity(
       @AuthenticationPrincipal Caller caller,
       @PathVariable UUID id,
+      @RequestParam(required = false) @Size(min = 1) Set<@NotNull EntryType> type,
       @RequestParam(defaultValue = "20") @Min(1) @Max(100) int limit,
       @RequestParam(required = false) @Pattern(regexp = UUID_FORMAT) String cursor) {
     return wallets.withOwn(
@@ -66,7 +73,11 @@ class AccountController {
             return ErrorCode.NOT_FOUND.problem().response();
           }
           return activity
-              .page(id, cursor == null ? null : UUID.fromString(cursor), limit)
+              .page(
+                  id,
+                  type == null ? Set.of() : type,
+                  cursor == null ? null : UUID.fromString(cursor),
+                  limit)
               .<ResponseEntity<?>>map(ResponseEntity::ok)
               .orElseGet(() -> ErrorCode.VALIDATION_FAILED.problem().response());
         });
