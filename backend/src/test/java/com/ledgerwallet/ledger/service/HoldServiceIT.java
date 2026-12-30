@@ -384,7 +384,7 @@ class HoldServiceIT extends PaymentTestBase {
 
   @Test
   void aCaptureThatBeatTheDeadlineIsLeftAloneByTheJob() throws Exception {
-    holdService.expireOverdue(); // so that the job below has only this hold to look at
+    int writesForOthers = writesOfAJobRunWithoutOurHold();
     AtomicInteger jobWrites = new AtomicInteger();
     HoldService job = holdServiceOver(sql -> countWrite(sql, jobWrites));
     Pause pause = new Pause();
@@ -400,7 +400,7 @@ class HoldServiceIT extends PaymentTestBase {
 
     moved(race.first());
     // It must see for itself that the hold is finished, not try and be stopped by PostgreSQL.
-    assertThat(jobWrites).hasValue(0);
+    assertThat(jobWrites).hasValue(writesForOthers);
     assertHold(hold, "CAPTURED", 0);
     assertBalances(300, 200);
   }
@@ -424,7 +424,7 @@ class HoldServiceIT extends PaymentTestBase {
 
   @Test
   void twoJobsAtOnceGiveTheMoneyBackOnce() throws Exception {
-    holdService.expireOverdue();
+    int writesForOthers = writesOfAJobRunWithoutOurHold();
     UUID hold = hold(200);
     hold(100); // still held afterwards, so giving 200 back twice would show
     makeOverdue(hold);
@@ -438,7 +438,7 @@ class HoldServiceIT extends PaymentTestBase {
 
     assertThat(race.first()).isEqualTo(1);
     assertThat(race.second()).isZero();
-    assertThat(secondsWrites).hasValue(0);
+    assertThat(secondsWrites).hasValue(writesForOthers);
     assertHold(hold, "EXPIRED", 100);
   }
 
@@ -499,6 +499,17 @@ class HoldServiceIT extends PaymentTestBase {
   private static HoldChanged changed(MoneyResult result) {
     assertThat(result).isInstanceOf(HoldChanged.class);
     return (HoldChanged) result;
+  }
+
+  /**
+   * Not always zero: tests of raw SQL leave overdue holds in this shared database that never raised
+   * the held amount, so every run tries them and PostgreSQL refuses.
+   */
+  private int writesOfAJobRunWithoutOurHold() {
+    holdService.expireOverdue(); // expires the ones that can be
+    AtomicInteger writes = new AtomicInteger();
+    holdServiceOver(sql -> countWrite(sql, writes)).expireOverdue();
+    return writes.get();
   }
 
   private static void countWrite(String sql, AtomicInteger writes) {
