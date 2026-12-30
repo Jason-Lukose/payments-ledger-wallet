@@ -84,12 +84,10 @@ down: .env ## Stop local services and delete their data
 
 # --- iOS app (needs a Mac with Xcode 27.3) ---
 
-IOS_DEVICE ?= platform=iOS Simulator,name=iPhone 17
 SWIFT_FILES := LedgerWallet LedgerWalletTests LedgerWalletUITests WalletKit/Package.swift WalletKit/Sources WalletKit/Tests
 
 ios-test: ## Test the iOS app in a simulator
-	cd ios && xcodebuild test -quiet -project LedgerWallet.xcodeproj -scheme LedgerWallet \
-	  -destination '$(IOS_DEVICE)' -derivedDataPath DerivedData
+	@bash scripts/ios-test.sh
 
 ios-lint: ## Check Swift formatting, and that no amount is a Double
 	cd ios && swift format lint --strict --recursive --configuration .swift-format $(SWIFT_FILES)
