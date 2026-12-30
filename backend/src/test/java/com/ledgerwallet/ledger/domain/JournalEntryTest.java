@@ -109,9 +109,8 @@ class JournalEntryTest {
     assertThat(reversal.reversesEntryId()).isEqualTo(originalId);
     original
         .netByAccount()
-        .forEach(
-            (account, change) ->
-                assertThat(change.plus(reversal.netByAccount().get(account))).isEqualTo(usd(0)));
+        .forEach((account, change) ->
+            assertThat(change.plus(reversal.netByAccount().get(account))).isEqualTo(usd(0)));
   }
 
   @Test
