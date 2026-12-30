@@ -7,10 +7,13 @@ import com.ledgerwallet.ledger.service.MoneyResult.HoldChanged;
 import com.ledgerwallet.ledger.support.OwnDatabaseTestBase;
 import java.time.Duration;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.simple.JdbcClient;
-import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
+import org.springframework.scheduling.concurrent.SimpleAsyncTaskScheduler;
 import org.springframework.test.context.TestPropertySource;
 
 /** The job runs by itself. It has its own database, so it cannot expire other tests' holds. */
@@ -26,7 +29,7 @@ class HoldExpiryScheduleIT extends OwnDatabaseTestBase {
   @Autowired TransferService transfers;
   @Autowired HoldService holds;
   @Autowired JdbcClient jdbc;
-  @Autowired ThreadPoolTaskScheduler scheduler;
+  @Autowired SimpleAsyncTaskScheduler scheduler;
 
   @Test
   void anOverdueHoldIsExpiredWithoutAnyoneAsking() throws InterruptedException {
@@ -52,9 +55,18 @@ class HoldExpiryScheduleIT extends OwnDatabaseTestBase {
         .isZero();
   }
 
+  /** Only a daemon thread lets a program end while the job is still scheduled. */
   @Test
-  void theJobDoesNotKeepAFinishedProgramRunning() {
-    assertThat(scheduler.isDaemon()).isTrue();
+  void theJobDoesNotKeepAFinishedProgramRunning() throws Exception {
+    CompletableFuture<Boolean> daemon = new CompletableFuture<>();
+    ScheduledFuture<?> job =
+        scheduler.scheduleWithFixedDelay(
+            () -> daemon.complete(Thread.currentThread().isDaemon()), Duration.ofDays(1));
+    try {
+      assertThat(daemon.get(10, TimeUnit.SECONDS)).isTrue();
+    } finally {
+      job.cancel(true);
+    }
   }
 
   private String statusOf(UUID holdId) {

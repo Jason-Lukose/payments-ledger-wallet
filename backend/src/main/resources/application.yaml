@@ -1,6 +1,12 @@
 spring:
   application:
     name: ledger-backend
+  threads:
+    virtual:
+      # Each request gets its own cheap thread. With the usual 200 shared ones, 200 clients that
+      # send their body very slowly would leave none for anyone else. Requests for the database
+      # still take turns: its pool has 10 connections, and nobody waits longer than 3 seconds.
+      enabled: true
   datasource:
     # The application connects as a role that cannot change the schema or rewrite posted entries.
     url: jdbc:postgresql://localhost:${LEDGER_DB_PORT:55432}/${LEDGER_DB_NAME:ledger}
