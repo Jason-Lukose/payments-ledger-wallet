@@ -22,6 +22,8 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.boot.logging.LogLevel;
+import org.springframework.boot.logging.LoggingSystem;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 
@@ -112,6 +114,45 @@ class ErrorFormatIT extends ApiTestBase {
         .contains("Content-Type: application/problem+json", "\"code\":\"MALFORMED_REQUEST\"")
         .doesNotContain("errorId", "Exception");
     assertThat(log.getOut()).doesNotContain("Request failed with");
+  }
+
+  /**
+   * Anyone can do this without signing in, so by default it must not be logged. Someone who looks
+   * for the cause of a failure can turn on one line, which holds nothing that the client sent.
+   */
+  @Test
+  void aClientThatHangsUpHalfway(CapturedOutput log) throws Exception {
+    LoggingSystem logging = LoggingSystem.get(getClass().getClassLoader());
+    String logger = ContainerErrorController.class.getName();
+    String line = "A request could not be read: ";
+    try {
+      sendHalfABody();
+      assertThat(log.getOut()).doesNotContain(line, "Request failed with");
+
+      logging.setLogLevel(logger, LogLevel.DEBUG);
+      sendHalfABody();
+      assertThat(log.getOut()).contains(line).doesNotContain("Request failed with", "half-a-body");
+    } finally {
+      logging.setLogLevel(logger, null);
+    }
+  }
+
+  private void sendHalfABody() throws IOException {
+    try (Socket socket = new Socket(InetAddress.getLoopbackAddress(), port)) {
+      socket
+          .getOutputStream()
+          .write(
+              ("POST /test/payments HTTP/1.1\r\nHost: test\r\nIdempotency-Key: k\r\n"
+                      + "Authorization: Bearer "
+                      + token
+                      + "\r\nContent-Type: application/json\r\nContent-Length: 1000\r\n\r\n"
+                      + "{\"half-a-body")
+                  .getBytes(UTF_8));
+      socket.shutdownOutput();
+      assertThat(new String(socket.getInputStream().readAllBytes(), UTF_8))
+          .startsWith("HTTP/1.1 400")
+          .contains("MALFORMED_REQUEST");
+    }
   }
 
   @Test
