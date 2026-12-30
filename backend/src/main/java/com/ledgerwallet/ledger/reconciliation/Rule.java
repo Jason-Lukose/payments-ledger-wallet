@@ -176,6 +176,17 @@ public enum Rule {
        ORDER BY id
       """),
 
+  /** A stored result claims the fee of a different transfer. The id is the fee's entry. */
+  FEE_CLAIMED_BY_ANOTHER_TRANSFER(
+      """
+      SELECT f.entry_id
+        FROM idempotency_keys k
+        JOIN transfer_fees f ON f.entry_id = CAST(k.result ->> 'feeEntryId' AS uuid)
+        JOIN transfers t ON t.id = f.transfer_id
+       WHERE t.entry_id IS DISTINCT FROM CAST(k.result ->> 'entryId' AS uuid)
+       ORDER BY f.entry_id
+      """),
+
   /** An entry that no stored result, or more than one, says it completed. */
   // The claims are listed first and then joined on one plain column. Joining on "entryId OR
   // feeEntryId" would make PostgreSQL compare every entry with every result.

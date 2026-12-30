@@ -405,6 +405,20 @@ class ReconciliationIT extends PostgresTestBase {
   }
 
   @Test
+  void aResultThatClaimsAnotherTransfersFeeIsReported() throws SQLException {
+    execute(
+        owner,
+        entryWithoutResult(BAD, "DEPOSIT", null),
+        move(BAD, funding, ALICE, 10),
+        entryWithoutResult(BAD_2, "FEE", null),
+        move(BAD_2, ALICE, feeIncome, 3),
+        fee(BAD_2, TRANSFER),
+        resultWithFee(BAD, BAD_2));
+
+    assertOnly(Rule.FEE_CLAIMED_BY_ANOTHER_TRANSFER, BAD_2);
+  }
+
+  @Test
   void aFeeResultThatNamesAnotherKindOfEntryIsReported() throws SQLException {
     execute(
         owner,
