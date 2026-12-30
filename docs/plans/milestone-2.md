@@ -1,6 +1,6 @@
 # Plan: Milestone 2, Secure API
 
-**Status: waiting for approval. Nothing here is built.**
+**Status: approved on 2026-12-29, including B1 to B8. In progress.**
 
 **Goal:** a signed-in user can use the ledger over HTTP, can only touch their own money, and gets clear
 errors. The ledger gains holds, refunds and fees.
