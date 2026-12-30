@@ -101,7 +101,7 @@
     },
     "/v1/accounts/{id}/activity" : {
       "get" : {
-        "description" : "For the next page, send nextCursor back unchanged as cursor. Its format may change.",
+        "description" : "For the next page, send nextCursor back unchanged as cursor, with the same types. Its format may change. Repeat type to see several types; without it you see all.",
         "operationId" : "getActivity",
         "parameters" : [ {
           "in" : "path",
@@ -110,6 +110,20 @@
           "schema" : {
             "type" : "string",
             "format" : "uuid"
+          }
+        }, {
+          "in" : "query",
+          "name" : "type",
+          "required" : false,
+          "schema" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string",
+              "enum" : [ "DEPOSIT", "TRANSFER", "REVERSAL", "CAPTURE", "REFUND", "FEE" ]
+            },
+            "maxItems" : 2147483647,
+            "minItems" : 1,
+            "uniqueItems" : true
           }
         }, {
           "in" : "query",
@@ -735,7 +749,7 @@
             "content" : {
               "application/json" : {
                 "schema" : {
-                  "$ref" : "#/components/schemas/HoldDetails"
+                  "$ref" : "#/components/schemas/HoldWithHistory"
                 }
               }
             },
@@ -1854,6 +1868,24 @@
         },
         "required" : [ "amountMinor", "createdAt", "currency", "expiresAt", "holdId", "role", "status" ]
       },
+      "HoldEvent" : {
+        "type" : "object",
+        "properties" : {
+          "amountMinor" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "createdAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "type" : {
+            "type" : "string",
+            "enum" : [ "CREATED", "CAPTURED", "RELEASED", "EXPIRED", "REVERSED" ]
+          }
+        },
+        "required" : [ "amountMinor", "createdAt", "type" ]
+      },
       "HoldPage" : {
         "type" : "object",
         "properties" : {
@@ -1896,6 +1928,52 @@
           }
         },
         "required" : [ "amountMinor", "currency", "expiresAt", "holdId", "status" ]
+      },
+      "HoldWithHistory" : {
+        "type" : "object",
+        "properties" : {
+          "amountMinor" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "capturedMinor" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "counterparty" : {
+            "$ref" : "#/components/schemas/Person"
+          },
+          "createdAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "currency" : {
+            "type" : "string"
+          },
+          "expiresAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "history" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/HoldEvent"
+            }
+          },
+          "holdId" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "role" : {
+            "type" : "string",
+            "enum" : [ "PAYER", "PAYEE" ]
+          },
+          "status" : {
+            "type" : "string",
+            "enum" : [ "ACTIVE", "CAPTURED", "RELEASED", "EXPIRED" ]
+          }
+        },
+        "required" : [ "amountMinor", "createdAt", "currency", "expiresAt", "history", "holdId", "role", "status" ]
       },
       "PaymentRequest" : {
         "type" : "object",
@@ -2025,6 +2103,12 @@
             "type" : "integer",
             "format" : "int64"
           },
+          "history" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/TransferEvent"
+            }
+          },
           "refundedMinor" : {
             "type" : "integer",
             "format" : "int64"
@@ -2037,7 +2121,25 @@
             "format" : "uuid"
           }
         },
-        "required" : [ "amountMinor", "createdAt", "currency", "direction", "refundedMinor", "reversed", "transferId" ]
+        "required" : [ "amountMinor", "createdAt", "currency", "direction", "history", "refundedMinor", "reversed", "transferId" ]
+      },
+      "TransferEvent" : {
+        "type" : "object",
+        "properties" : {
+          "amountMinor" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "createdAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "type" : {
+            "type" : "string",
+            "enum" : [ "SENT", "REFUNDED", "REVERSED" ]
+          }
+        },
+        "required" : [ "amountMinor", "createdAt", "type" ]
       },
       "TransferReceipt" : {
         "type" : "object",

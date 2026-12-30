@@ -1,0 +1,41 @@
+{
+  "configurations": [
+    {
+      "id": "A1000000-0000-4000-8000-000000000001",
+      "name": "Default",
+      "options": {}
+    }
+  ],
+  "defaultOptions": {
+    "targetForVariableExpansion": {
+      "containerPath": "container:LedgerWallet.xcodeproj",
+      "identifier": "A10000000000000000000007",
+      "name": "LedgerWallet"
+    }
+  },
+  "testTargets": [
+    {
+      "parallelizable": true,
+      "target": {
+        "containerPath": "container:WalletKit",
+        "identifier": "WalletKitTests",
+        "name": "WalletKitTests"
+      }
+    },
+    {
+      "target": {
+        "containerPath": "container:LedgerWallet.xcodeproj",
+        "identifier": "A1000000000000000000001D",
+        "name": "LedgerWalletTests"
+      }
+    },
+    {
+      "target": {
+        "containerPath": "container:LedgerWallet.xcodeproj",
+        "identifier": "A10000000000000000000022",
+        "name": "LedgerWalletUITests"
+      }
+    }
+  ],
+  "version": 1
+}

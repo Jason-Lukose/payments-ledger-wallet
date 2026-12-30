@@ -59,6 +59,7 @@ If a port is already in use, `make run` says which setting in `.env` to change.
 | `make test` | Every test. Integration tests use real PostgreSQL in Docker |
 | `make test T=CrashRecoveryIT` | One test class |
 | `make lint` | Formatting, static analysis, and a secret scan |
+| `make ios-test` | The iPhone app's tests, in a simulator. Needs a Mac with Xcode 27.3 |
 | `make down` | Removes PostgreSQL and Keycloak, and deletes their data. Stop the API first |
 
 ## What the API does

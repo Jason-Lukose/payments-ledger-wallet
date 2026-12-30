@@ -19,10 +19,10 @@ endif
 MVN := cd backend && ./mvnw -B -ntp
 
 .DEFAULT_GOAL := help
-.PHONY: help doctor setup build run demo test lint lint-java secrets format down
+.PHONY: help doctor setup build run demo test lint lint-java secrets format down ios-test ios-lint ios-format
 
 help: ## List commands
-	@grep -hE '^[a-z-]+:.*## ' Makefile | awk -F':.*## ' '{printf "  make %-9s %s\n", $$1, $$2}'
+	@grep -hE '^[a-z-]+:.*## ' Makefile | awk -F':.*## ' '{printf "  make %-10s %s\n", $$1, $$2}'
 
 doctor: ## Check that Java 25 and Docker are ready
 	@"$(JAVA_HOME)/bin/java" -version 2>&1 | head -1
@@ -81,3 +81,17 @@ format: ## Rewrite Java files in the project style
 
 down: .env ## Stop local services and delete their data
 	docker compose down --volumes
+
+# --- iOS app (needs a Mac with Xcode 27.3) ---
+
+SWIFT_FILES := LedgerWallet LedgerWalletTests LedgerWalletUITests WalletKit/Package.swift WalletKit/Sources WalletKit/Tests
+
+ios-test: ## Test the iOS app in a simulator
+	@bash scripts/ios-test.sh
+
+ios-lint: ## Check Swift formatting, and that no amount is a Double
+	cd ios && swift format lint --strict --recursive --configuration .swift-format $(SWIFT_FILES)
+	bash scripts/check-no-double.sh
+
+ios-format: ## Rewrite Swift files in the project style
+	cd ios && swift format --in-place --recursive --configuration .swift-format $(SWIFT_FILES)

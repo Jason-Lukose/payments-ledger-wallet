@@ -9,7 +9,7 @@ always right, and suspicious transfers are stopped before money moves.
 Milestone: 2 (Secure API), complete on 2026-12-30. Evidence: `docs/results/milestone-2/acceptance.md`.
 Done: the ledger core (Milestone 1), holds, refunds, fees, sign-in through Keycloak, ownership checks,
 the HTTP API, rate limits, private logs, an independent security review and its fixes.
-Next: Milestone 3 (iOS app). It needs a plan and approval first. Before a physical iPhone connects,
+Next: Milestone 3 (iOS app), in progress: `docs/plans/milestone-3.md`. Before a physical iPhone connects (Milestone 5),
 replace the demo passwords, and settle HTTPS and a connection limit per address.
 Known issues: see "Known limitations" in `README.md`.
 
@@ -24,6 +24,8 @@ Known issues: see "Known limitations" in `README.md`.
 | Update the committed API document | `make test T=OpenApiIT UPDATE_OPENAPI=true` |
 | Lint | `make lint` (format check, Error Prone, secret scan) |
 | Fix formatting | `make format` |
+| Test, lint, format the iOS app | `make ios-test`, `make ios-lint`, `make ios-format` (Xcode 27.3) |
+| Fast tests of the app's logic | `cd ios/WalletKit && swift test`, seconds, without a simulator |
 | Benchmark | None yet (Milestone 5) |
 | Tear down | `make down` (deletes local database data; stop the API first) |
 
@@ -41,7 +43,8 @@ Known issues: see "Known limitations" in `README.md`.
 | Realm | `backend/keycloak/ledger-realm.json` | Keycloak client, sign-in rules, demo users |
 | Database schema | `backend/src/main/resources/db/migration/` | Flyway migrations; constraints and triggers that enforce the ledger rules |
 | Local services | `compose.yaml` | PostgreSQL 18 and Keycloak; Kafka in Milestone 4 |
-| iOS app | `ios/` (not created yet) | SwiftUI wallet, from Milestone 3 |
+| iOS app | `ios/LedgerWallet/` | SwiftUI screens only |
+| iOS logic | `ios/WalletKit/` | Money, API client, sign-in, payments, storage. No views. `ContractTests` compares it with `backend/openapi.json` |
 | Decisions, evidence | `docs/adr/`, `docs/results/`, `docs/ACCEPTANCE.md` | Why, proof, and requirement-to-test map |
 
 How money moves, all in one database transaction:
@@ -61,6 +64,7 @@ How money moves, all in one database transaction:
 ## Conventions
 - **Enforce twice:** each ledger rule lives in Java (clear error) and in PostgreSQL (backstop).
 - **Money:** `long` minor units plus a currency code. Never `double` or `float`; overflow must throw.
+- **Money in Swift:** the `Money` type, with `Int64` minor units. `make ios-lint` refuses `Double`.
 - **Errors:** expected outcomes such as `INSUFFICIENT_FUNDS` are typed results with stable codes.
   Exceptions are for bugs and infrastructure failures.
 - **Ownership:** the caller's id comes only from the token, and every service method takes it. Someone

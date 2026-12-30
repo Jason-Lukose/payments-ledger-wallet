@@ -1,0 +1,4 @@
+// The backend that `make run` starts on this Mac. "$()" keeps "//" from starting a comment.
+API_URL = http:/$()/localhost:58081
+SIGN_IN_URL = http:/$()/localhost:58080/realms/ledger
+INFOPLIST_FILE = Config/Debug-Info.plist
