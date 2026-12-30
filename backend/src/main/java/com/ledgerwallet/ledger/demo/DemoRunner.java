@@ -60,6 +60,8 @@ class DemoRunner implements CommandLineRunner {
 
     MoneyResult second = transfers.transfer(payment);
     check(second.equals(first), "the duplicate returned a different result");
+    check(balance(alice, aliceAccount) == 7_500, "the duplicate changed Alice's balance");
+    check(balance(bob, bobAccount) == 2_500, "the duplicate changed Bob's balance");
     show("The same request arrives again", alice, aliceAccount, bob, bobAccount);
     say("    first result:  entry " + entryOf(first));
     say("    second result: entry " + entryOf(second) + " (the original, no money moved)");
@@ -67,6 +69,8 @@ class DemoRunner implements CommandLineRunner {
     MoneyResult reversal =
         reversals.reverse(new ReversalCommand(operator, newKey(), entryOf(first)));
     check(reversal instanceof Completed, "the reversal was refused: " + reversal);
+    check(balance(alice, aliceAccount) == 10_000, "the reversal did not repay Alice");
+    check(balance(bob, bobAccount) == 0, "the reversal did not debit Bob");
     show("The transfer is reversed", alice, aliceAccount, bob, bobAccount);
 
     ReconciliationReport report = reconciliation.reconcile();
