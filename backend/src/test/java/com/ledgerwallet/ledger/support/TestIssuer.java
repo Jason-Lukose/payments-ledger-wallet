@@ -65,8 +65,12 @@ public final class TestIssuer {
   }
 
   public static String operatorToken() {
+    return operatorToken(UUID.randomUUID(), "operator", "Operator");
+  }
+
+  public static String operatorToken(UUID subject, String username, String displayName) {
     return sign(
-        claims(UUID.randomUUID(), "operator", "Operator")
+        claims(subject, username, displayName)
             .claim("realm_access", Map.of("roles", new String[] {"operator"})));
   }
 

@@ -43,11 +43,24 @@ abstract class WalletTestBase extends ApiTestBase {
     }
   }
 
+  private interface TokenMaker {
+    String token(UUID id, String username, String displayName);
+  }
+
   User newUser(String name) {
+    return signUp(name, TestIssuer::token);
+  }
+
+  /** An operator is also a user, with a wallet of their own. */
+  User newOperator() {
+    return signUp("Operator", TestIssuer::operatorToken);
+  }
+
+  private User signUp(String name, TokenMaker maker) {
     UUID id = UUID.randomUUID();
     String username =
         name.toLowerCase(Locale.ROOT) + "_" + id.toString().replace("-", "").substring(0, 16);
-    String token = TestIssuer.token(id, username, name + " Example");
+    String token = maker.token(id, username, name + " Example");
     HttpResponse<String> me = get("/v1/me", token);
     assertThat(me.statusCode()).as(me.body()).isEqualTo(200);
     UUID account = UUID.fromString(JsonPath.read(me.body(), "$.accountId"));
