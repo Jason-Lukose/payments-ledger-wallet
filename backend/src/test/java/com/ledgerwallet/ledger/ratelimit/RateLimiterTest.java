@@ -7,9 +7,11 @@ import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.Test;
 
@@ -50,13 +52,22 @@ class RateLimiterTest {
   // mistake. So each round has a new limiter, and one allowed request that is sent twice.
   @Test
   void aBucketIsNeverDroppedWhileInUse() throws Exception {
+    CyclicBarrier start = new CyclicBarrier(3);
     try (ExecutorService threads = Executors.newFixedThreadPool(3)) {
       for (int round = 0; round < 20_000; round++) {
         RateLimiter limiter = limiter(1, Duration.ofHours(1));
-        Callable<Boolean> request = () -> limiter.secondsToWait(alice) == 0;
+        AtomicInteger waiting = new AtomicInteger(2);
+        Callable<Boolean> request =
+            () -> {
+              start.await();
+              boolean allowed = limiter.secondsToWait(alice) == 0;
+              waiting.decrementAndGet();
+              return allowed;
+            };
         Callable<Boolean> cleanup =
             () -> {
-              for (int i = 0; i < 20; i++) {
+              start.await();
+              while (waiting.get() > 0) {
                 limiter.dropFullBuckets();
               }
               return false;
