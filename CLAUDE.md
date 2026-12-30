@@ -17,12 +17,13 @@ Known issues: see "Known limitations" in `README.md`.
 | Purpose | Command |
 |---|---|
 | Setup | `make setup` |
-| Run the demo | `make run` |
+| Start PostgreSQL, Keycloak and the API | `make run` (Ctrl-C stops the API) |
+| Run the demo | `make demo`, while `make run` is running |
 | Test | `make test`, or one class with `make test T=ClassName` |
 | Lint | `make lint` (format check, Error Prone, secret scan) |
 | Fix formatting | `make format` |
 | Benchmark | None yet (Milestone 5) |
-| Tear down | `make down` (deletes local database data) |
+| Tear down | `make down` (deletes local database data; stop the API first) |
 
 ## Architecture
 | Part | Location | Role |
