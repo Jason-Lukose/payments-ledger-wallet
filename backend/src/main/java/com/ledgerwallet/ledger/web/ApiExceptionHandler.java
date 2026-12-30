@@ -2,6 +2,7 @@ package com.ledgerwallet.ledger.web;
 
 import com.ledgerwallet.ledger.service.RequestInProgressException;
 import java.util.UUID;
+import org.apache.tomcat.util.http.InvalidParameterException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.NonTransientDataAccessResourceException;
@@ -54,6 +55,15 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
   @ExceptionHandler
   ResponseEntity<ApiProblem> inProgress(RequestInProgressException ex) {
     return ErrorCode.REQUEST_IN_PROGRESS.problem().response();
+  }
+
+  /**
+   * A query or form that Tomcat could not decode, such as {@code ?cursor=%zz}. It is the client's
+   * mistake, and it is not logged, because the exception quotes what the client sent.
+   */
+  @ExceptionHandler
+  ResponseEntity<ApiProblem> unreadableParameter(InvalidParameterException ex) {
+    return ErrorCode.MALFORMED_REQUEST.problem().response();
   }
 
   /** No connection, a connection lost midway, or conflicts that outlasted every retry. */

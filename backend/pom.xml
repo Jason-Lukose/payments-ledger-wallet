@@ -20,6 +20,8 @@
     <spotless.version>3.12.0</spotless.version>
     <google-java-format.version>2.0.0</google-java-format.version>
     <error-prone.version>2.54.0</error-prone.version>
+    <springdoc.version>3.3.1</springdoc.version>
+    <bucket4j.version>8.24.0</bucket4j.version>
   </properties>
 
   <dependencies>
@@ -51,6 +53,18 @@
       <groupId>org.postgresql</groupId>
       <artifactId>postgresql</artifactId>
       <scope>runtime</scope>
+    </dependency>
+    <!-- Generates openapi.json. The variant without Swagger UI. -->
+    <dependency>
+      <groupId>org.springdoc</groupId>
+      <artifactId>springdoc-openapi-starter-webmvc-api</artifactId>
+      <version>${springdoc.version}</version>
+    </dependency>
+    <!-- Rate limits. Built for Java 17 and later, in spite of the name. -->
+    <dependency>
+      <groupId>com.bucket4j</groupId>
+      <artifactId>bucket4j_jdk17-core</artifactId>
+      <version>${bucket4j.version}</version>
     </dependency>
 
     <dependency>

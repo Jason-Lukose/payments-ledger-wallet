@@ -14,6 +14,7 @@ public enum ErrorCode {
   UNAUTHENTICATED(HttpStatus.UNAUTHORIZED, "A valid access token is required."),
   FORBIDDEN(HttpStatus.FORBIDDEN, "You are not allowed to do this."),
   NOT_FOUND(HttpStatus.NOT_FOUND, "There is nothing here, or it is not yours."),
+  RECIPIENT_NOT_FOUND(HttpStatus.NOT_FOUND, "Nobody with this username has a wallet."),
   METHOD_NOT_ALLOWED(HttpStatus.METHOD_NOT_ALLOWED, "This address does not support that method."),
   NOT_ACCEPTABLE(HttpStatus.NOT_ACCEPTABLE, "Responses are only available as JSON."),
   USERNAME_TAKEN(HttpStatus.CONFLICT, "Another user already has this username."),
@@ -25,6 +26,12 @@ public enum ErrorCode {
   PROFILE_NOT_ALLOWED(
       HttpStatus.UNPROCESSABLE_CONTENT,
       "This username or display name cannot be used for a wallet."),
+  PROFILE_REQUIRED(
+      HttpStatus.UNPROCESSABLE_CONTENT, "You have no wallet yet. Open it first with GET /v1/me."),
+  TOO_MANY_REQUESTS(
+      HttpStatus.TOO_MANY_REQUESTS,
+      "You sent too many requests, so this one was not carried out."
+          + " Send it again after the number of seconds in Retry-After."),
   // The next three may follow a commit whose answer was lost, so they must not say that no money
   // moved.
   INTERNAL_ERROR(

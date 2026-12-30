@@ -17,4 +17,10 @@ public record CreateHoldCommand(
           "a hold needs a caller, a key, two accounts and an amount");
     }
   }
+
+  /** Without the idempotency key and the amount, which must not be logged. */
+  @Override
+  public String toString() {
+    return "CreateHoldCommand[callerId=" + callerId + "]";
+  }
 }

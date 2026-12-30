@@ -48,6 +48,7 @@ All under `/v1`, all need an access token. **Key** means the `Idempotency-Key` h
 | `POST /transfers`, `GET /transfers/{id}` | Sender; both sides can read | Yes for `POST` |
 | `POST /transfers/{id}/refunds` | Recipient | Yes |
 | `POST /holds`, `GET /holds/{id}` | Payer; both sides can read | Yes for `POST` |
+| `GET /holds` | Your own holds, as payer or payee. Added during the build: a payee had no way to find a hold | No |
 | `POST /holds/{id}/capture`, `POST /holds/{id}/release` | Payee | Yes |
 | `POST /entries/{id}/reversal` | Operator role only | Yes |
 

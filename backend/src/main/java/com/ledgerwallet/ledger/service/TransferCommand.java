@@ -17,4 +17,10 @@ public record TransferCommand(
           "a transfer needs a caller, a key, two accounts and an amount");
     }
   }
+
+  /** Without the idempotency key and the amount, which must not be logged. */
+  @Override
+  public String toString() {
+    return "TransferCommand[callerId=" + callerId + "]";
+  }
 }
