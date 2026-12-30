@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.UUID;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -23,18 +24,27 @@ import org.springframework.transaction.support.TransactionTemplate;
 /**
  * Runs a money operation at most once per caller and idempotency key, in one database transaction:
  * record the key, run the work, store the result, commit. Every money operation goes through here.
+ * Deadlocked transactions are retried whole (see {@link ConflictRetry}).
  */
 @Component
+@EnableConfigurationProperties(LedgerProperties.class)
 class IdempotentExecutor {
 
   // 1 to 255 printable ASCII characters. This excludes NUL, which PostgreSQL text cannot hold.
   private static final Pattern VALID_KEY = Pattern.compile("[ -~]{1,255}");
 
+  private static final String LOCK_NOT_AVAILABLE = "55P03";
+
   private final JdbcClient jdbc;
   private final TransactionTemplate transaction;
+  private final ConflictRetry retry;
+  private final String lockTimeout;
 
-  IdempotentExecutor(JdbcClient jdbc, PlatformTransactionManager transactionManager) {
+  IdempotentExecutor(
+      JdbcClient jdbc, PlatformTransactionManager transactionManager, LedgerProperties properties) {
     this.jdbc = jdbc;
+    this.retry = new ConflictRetry(properties.retry());
+    this.lockTimeout = properties.lockTimeout().toMillis() + "ms";
     this.transaction = new TransactionTemplate(transactionManager);
     this.transaction.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
   }
@@ -45,6 +55,7 @@ class IdempotentExecutor {
    * writes, because a returned rejection is committed.
    *
    * @throws IllegalArgumentException if the key is malformed; nothing is stored
+   * @throws RequestInProgressException if a lock wait timed out; nothing is stored
    */
   MoneyResult execute(
       UUID callerId,
@@ -62,28 +73,46 @@ class IdempotentExecutor {
     }
     byte[] requestHash = hash(operation, fields);
 
-    return transaction.execute(status -> {
-      // A simultaneous request with the same key waits here until the first one finishes.
-      int inserted =
-          jdbc.sql(
-                  """
-                  INSERT INTO idempotency_keys
-                    (caller_id, idempotency_key, operation, request_hash)
-                  VALUES (:caller, :key, :operation, :hash)
-                  ON CONFLICT DO NOTHING
-                  """)
-              .param("caller", callerId)
-              .param("key", key)
-              .param("operation", operation)
-              .param("hash", requestHash)
-              .update();
-      if (inserted == 0) {
-        return replay(callerId, key, operation, requestHash);
+    try {
+      return retry.run(
+          () -> transaction.execute(status -> once(callerId, key, operation, requestHash, work)));
+    } catch (RuntimeException failure) {
+      if (LOCK_NOT_AVAILABLE.equals(ConflictRetry.sqlState(failure))) {
+        throw new RequestInProgressException(failure);
       }
-      MoneyResult result = work.get();
-      store(callerId, key, result);
-      return result;
-    });
+      throw failure;
+    }
+  }
+
+  // One attempt, inside one transaction.
+  private MoneyResult once(
+      UUID callerId, String key, String operation, byte[] requestHash, Supplier<MoneyResult> work) {
+    // The third argument makes the setting last only until this transaction ends.
+    jdbc.sql("SELECT set_config('lock_timeout', :timeout, true)")
+        .param("timeout", lockTimeout)
+        .query(String.class)
+        .single();
+
+    // A simultaneous request with the same key waits here until the first one finishes.
+    int inserted =
+        jdbc.sql(
+                """
+                INSERT INTO idempotency_keys
+                  (caller_id, idempotency_key, operation, request_hash)
+                VALUES (:caller, :key, :operation, :hash)
+                ON CONFLICT DO NOTHING
+                """)
+            .param("caller", callerId)
+            .param("key", key)
+            .param("operation", operation)
+            .param("hash", requestHash)
+            .update();
+    if (inserted == 0) {
+      return replay(callerId, key, operation, requestHash);
+    }
+    MoneyResult result = work.get();
+    store(callerId, key, result);
+    return result;
   }
 
   /**

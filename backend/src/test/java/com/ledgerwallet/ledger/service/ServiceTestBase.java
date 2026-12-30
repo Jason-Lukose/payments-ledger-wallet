@@ -22,6 +22,7 @@ abstract class ServiceTestBase extends PostgresTestBase {
   @Autowired TransferService transferService;
   @Autowired JdbcClient jdbc;
   @Autowired DataSource dataSource;
+  @Autowired LedgerProperties properties;
 
   static Money usd(long cents) {
     return new Money(cents, "USD");
@@ -33,12 +34,16 @@ abstract class ServiceTestBase extends PostgresTestBase {
 
   /** The service wired over a connection the test can watch or break. */
   TransferService serviceOver(InterceptedDataSource.Hook hook) {
+    return serviceOver(hook, properties);
+  }
+
+  TransferService serviceOver(InterceptedDataSource.Hook hook, LedgerProperties settings) {
     DataSource intercepted = new InterceptedDataSource(dataSource, hook);
     JdbcClient client = JdbcClient.create(intercepted);
     return new TransferService(
         client,
         new Ledger(client),
-        new IdempotentExecutor(client, new JdbcTransactionManager(intercepted)));
+        new IdempotentExecutor(client, new JdbcTransactionManager(intercepted), settings));
   }
 
   /** Waits until PostgreSQL reports a backend stuck behind another one while running this SQL. */
