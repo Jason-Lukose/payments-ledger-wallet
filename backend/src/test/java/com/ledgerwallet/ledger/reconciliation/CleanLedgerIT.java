@@ -23,7 +23,6 @@ import com.ledgerwallet.ledger.service.TransferService;
 import com.ledgerwallet.ledger.support.OverdueHolds;
 import com.ledgerwallet.ledger.support.OwnDatabaseTestBase;
 import java.sql.Connection;
-import java.sql.DriverManager;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -65,11 +64,10 @@ class CleanLedgerIT extends OwnDatabaseTestBase {
     UUID expired = hold(40);
     UUID overdue = hold(30);
     hold(20);
-    try (Connection owner =
-        DriverManager.getConnection(databaseUrl, "ledger_owner", OWNER_PASSWORD)) {
-      OverdueHolds.backdate(owner, expired);
+    try (Connection superuser = superuserConnection()) {
+      OverdueHolds.backdate(superuser, expired);
       assertThat(holds.expireOverdue()).isEqualTo(1);
-      OverdueHolds.backdate(owner, overdue);
+      OverdueHolds.backdate(superuser, overdue);
     }
 
     // Transfers: refunded in two parts, reversed together with its fee, and left alone.

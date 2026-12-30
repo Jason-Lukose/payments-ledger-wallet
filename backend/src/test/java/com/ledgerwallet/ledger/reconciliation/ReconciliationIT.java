@@ -1,12 +1,15 @@
 package com.ledgerwallet.ledger.reconciliation;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.ledgerwallet.ledger.reconciliation.ReconciliationReport.BalanceDifference;
 import com.ledgerwallet.ledger.reconciliation.ReconciliationReport.CurrencyDifference;
 import com.ledgerwallet.ledger.reconciliation.ReconciliationReport.RuleViolation;
 import com.ledgerwallet.ledger.reconciliation.ReconciliationReport.UnbalancedEntry;
 import com.ledgerwallet.ledger.support.PostgresTestBase;
+import com.zaxxer.hikari.HikariConfig;
+import com.zaxxer.hikari.HikariDataSource;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
 import java.math.BigInteger;
@@ -17,6 +20,11 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 import javax.sql.DataSource;
 import org.flywaydb.core.Flyway;
@@ -31,7 +39,7 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 /**
  * Every test gets its own database in the shared container, so corrupted data cannot reach other
- * test classes. Data is written with raw SQL as the owner; the service reads as the runtime role.
+ * test classes. Data is written with raw SQL as a superuser; the service reads as the runtime role.
  */
 class ReconciliationIT extends PostgresTestBase {
 
@@ -52,8 +60,8 @@ class ReconciliationIT extends PostgresTestBase {
 
   @Autowired ReconciliationService applicationService;
 
-  private DataSource owner;
-  private DataSource app;
+  private DataSource superuser;
+  private DriverManagerDataSource app;
   private ReconciliationService service;
   private UUID funding;
   private UUID feeIncome;
@@ -62,24 +70,30 @@ class ReconciliationIT extends PostgresTestBase {
   @BeforeEach
   void createLedger() throws SQLException {
     String database = "reconciliation_" + UUID.randomUUID().toString().replace("-", "");
-    execute(dataSource("ledger", "ledger_owner", OWNER_PASSWORD), "CREATE DATABASE " + database);
-    owner = dataSource(database, "ledger_owner", OWNER_PASSWORD);
+    try (Connection connection = superuserConnection();
+        Statement statement = connection.createStatement()) {
+      statement.execute("CREATE DATABASE " + database + " OWNER ledger_owner");
+    }
+    superuser = dataSource(database, SUPERUSER, SUPERUSER_PASSWORD);
     app = dataSource(database, "ledger_app", APP_PASSWORD);
-    Flyway.configure().dataSource(owner).load().migrate();
+    Flyway.configure()
+        .dataSource(dataSource(database, "ledger_owner", OWNER_PASSWORD))
+        .load()
+        .migrate();
     service = new ReconciliationService(app);
 
-    execute(owner, customer(ALICE), balanceRow(ALICE), customer(BOB), balanceRow(BOB));
+    execute(superuser, customer(ALICE), balanceRow(ALICE), customer(BOB), balanceRow(BOB));
     funding = systemAccount("TEST_FUNDING");
     feeIncome = systemAccount("FEE_INCOME");
     execute(
-        owner,
+        superuser,
         entry(DEPOSIT, "DEPOSIT", null),
         posting(DEPOSIT, funding, "DEBIT", 500),
         posting(DEPOSIT, ALICE, "CREDIT", 500),
         addToBalance(funding, -500),
         addToBalance(ALICE, 500));
     execute(
-        owner,
+        superuser,
         entry(TRANSFER, "TRANSFER", null),
         posting(TRANSFER, ALICE, "DEBIT", 200),
         posting(TRANSFER, BOB, "CREDIT", 200),
@@ -88,13 +102,13 @@ class ReconciliationIT extends PostgresTestBase {
         addToBalance(BOB, 200));
     // These two cancel out, so the balances do not change.
     execute(
-        owner,
+        superuser,
         entry(MISTAKE, "TRANSFER", null),
         posting(MISTAKE, ALICE, "DEBIT", 50),
         posting(MISTAKE, BOB, "CREDIT", 50),
         transfer(MISTAKE, ALICE, BOB, 50));
     execute(
-        owner,
+        superuser,
         entry(REVERSAL, "REVERSAL", MISTAKE),
         posting(REVERSAL, BOB, "DEBIT", 50),
         posting(REVERSAL, ALICE, "CREDIT", 50));
@@ -115,9 +129,36 @@ class ReconciliationIT extends PostgresTestBase {
     assertThat(applicationService.reconcile().accountsChecked()).isPositive();
   }
 
+  /** A request gives up on the database after a while. Reading a large ledger may take longer. */
+  @Test
+  void aSlowRunIsNotCutOffByTheLimitForRequests() throws Exception {
+    HikariConfig settings = new HikariConfig();
+    settings.setJdbcUrl(app.getUrl() + "?socketTimeout=1");
+    settings.setUsername(app.getUsername());
+    settings.setPassword(app.getPassword());
+    settings.setMaximumPoolSize(1);
+    try (HikariDataSource pool = new HikariDataSource(settings);
+        ExecutorService thread = Executors.newSingleThreadExecutor();
+        Connection blocker = superuser.getConnection();
+        Statement lock = blocker.createStatement()) {
+      blocker.setAutoCommit(false);
+      lock.execute("LOCK TABLE postings"); // the run cannot read it until this ends
+
+      Future<ReconciliationReport> run =
+          thread.submit(() -> new ReconciliationService(pool).reconcile());
+      assertThatThrownBy(() -> run.get(2, TimeUnit.SECONDS)).isInstanceOf(TimeoutException.class);
+      blocker.rollback();
+
+      assertThat(run.get(30, TimeUnit.SECONDS).isClean()).isTrue();
+      try (Connection next = pool.getConnection()) {
+        assertThat(next.getNetworkTimeout()).as("the limit for the next user").isEqualTo(1_000);
+      }
+    }
+  }
+
   @Test
   void aCorruptedBalanceIsReportedExactlyAndNotCorrected() throws SQLException {
-    execute(owner, addToBalance(ALICE, 7));
+    execute(superuser, addToBalance(ALICE, 7));
 
     ReconciliationReport report = service.reconcile();
 
@@ -128,7 +169,7 @@ class ReconciliationIT extends PostgresTestBase {
     assertThat(report.currencyDifferences())
         .containsExactly(new CurrencyDifference("USD", number(800), number(800), number(7)));
     assertThat(
-            JdbcClient.create(owner)
+            JdbcClient.create(superuser)
                 .sql("SELECT balance_minor FROM account_balances WHERE account_id = ?")
                 .param(ALICE)
                 .query(Long.class)
@@ -140,7 +181,7 @@ class ReconciliationIT extends PostgresTestBase {
   @Test
   void accountsWithoutABalanceRowAreReported() throws SQLException {
     execute(
-        owner,
+        superuser,
         customer(CAROL),
         customer(DAVE),
         entry(BAD, "DEPOSIT", null),
@@ -160,7 +201,9 @@ class ReconciliationIT extends PostgresTestBase {
   @Test
   void totalsBeyondBigintAreReportedInFull() throws SQLException {
     execute(
-        owner, addToBalance(ALICE, Long.MAX_VALUE - 300), addToBalance(BOB, Long.MAX_VALUE - 200));
+        superuser,
+        addToBalance(ALICE, Long.MAX_VALUE - 300),
+        addToBalance(BOB, Long.MAX_VALUE - 200));
     BigInteger max = number(Long.MAX_VALUE);
 
     // Alice and Bob each hold the largest bigint; the funding account holds -500.
@@ -173,7 +216,7 @@ class ReconciliationIT extends PostgresTestBase {
   @Test
   void unbalancedAndShortEntriesAreReported() throws SQLException {
     execute(
-        owner,
+        superuser,
         UNGUARDED,
         entry(BAD, "DEPOSIT", null),
         posting(BAD, ALICE, "DEBIT", 10),
@@ -192,7 +235,7 @@ class ReconciliationIT extends PostgresTestBase {
 
   @Test
   void anEntryWithOnePostingIsReported() throws SQLException {
-    execute(owner, UNGUARDED, entry(BAD, "DEPOSIT", null), posting(BAD, ALICE, "DEBIT", 10));
+    execute(superuser, UNGUARDED, entry(BAD, "DEPOSIT", null), posting(BAD, ALICE, "DEBIT", 10));
 
     assertThat(service.reconcile().unbalancedEntries())
         .containsExactly(new UnbalancedEntry(BAD, 1, number(10), number(0)));
@@ -210,7 +253,7 @@ class ReconciliationIT extends PostgresTestBase {
   void aTransferRowThatDisagreesWithItsPostingsIsReported(
       String type, int from, int to, long amount, String currency) throws SQLException {
     execute(
-        owner,
+        superuser,
         // Needed only for the currency case, which a foreign key would otherwise refuse.
         UNGUARDED,
         customer(CAROL),
@@ -226,7 +269,7 @@ class ReconciliationIT extends PostgresTestBase {
   @Test
   void aDepositTakenFromACustomerIsReported() throws SQLException {
     execute(
-        owner,
+        superuser,
         entry(BAD, "DEPOSIT", null),
         posting(BAD, ALICE, "DEBIT", 30),
         posting(BAD, BOB, "CREDIT", 30));
@@ -238,7 +281,7 @@ class ReconciliationIT extends PostgresTestBase {
   @Test
   void aTransferRowOnADepositEntryIsReported() throws SQLException {
     execute(
-        owner,
+        superuser,
         entry(BAD, "DEPOSIT", null),
         posting(BAD, ALICE, "DEBIT", 30),
         posting(BAD, BOB, "CREDIT", 30),
@@ -250,7 +293,7 @@ class ReconciliationIT extends PostgresTestBase {
 
   @Test
   void aCompletedResultWithNoEntryIsReported() throws SQLException {
-    execute(owner, storedResult(BAD));
+    execute(superuser, storedResult(BAD));
 
     assertThat(service.reconcile().ruleViolations())
         .containsExactly(new RuleViolation(Rule.RESULT_WITHOUT_ENTRY, BAD));
@@ -259,12 +302,12 @@ class ReconciliationIT extends PostgresTestBase {
   @Test
   void entriesWithoutExactlyOneStoredResultAreReported() throws SQLException {
     execute(
-        owner,
+        superuser,
         entryWithoutResult(BAD, "TRANSFER", null),
         posting(BAD, ALICE, "DEBIT", 30),
         posting(BAD, BOB, "CREDIT", 30),
         transfer(BAD, ALICE, BOB, 30));
-    execute(owner, storedResult(TRANSFER)); // a second key that claims the same entry
+    execute(superuser, storedResult(TRANSFER)); // a second key that claims the same entry
 
     assertThat(service.reconcile().ruleViolations())
         .containsExactly(
@@ -275,7 +318,7 @@ class ReconciliationIT extends PostgresTestBase {
   @Test
   void aTransferEntryWithExtraPostingsIsReported() throws SQLException {
     execute(
-        owner,
+        superuser,
         entry(BAD, "TRANSFER", null),
         posting(BAD, ALICE, "DEBIT", 30),
         posting(BAD, BOB, "CREDIT", 30),
@@ -290,7 +333,7 @@ class ReconciliationIT extends PostgresTestBase {
   @Test
   void aTransferEntryWithoutATransferRowIsReported() throws SQLException {
     execute(
-        owner,
+        superuser,
         entry(BAD, "TRANSFER", null),
         posting(BAD, ALICE, "DEBIT", 30),
         posting(BAD, BOB, "CREDIT", 30));
@@ -309,7 +352,7 @@ class ReconciliationIT extends PostgresTestBase {
   void aReversalThatIsNotTheMirrorOfItsOriginalIsReported(int debit, int credit, long amount)
       throws SQLException {
     execute(
-        owner,
+        superuser,
         customer(CAROL),
         entry(BAD, "REVERSAL", TRANSFER),
         posting(BAD, id(debit), "DEBIT", amount),
@@ -322,7 +365,7 @@ class ReconciliationIT extends PostgresTestBase {
   @Test
   void aReversalOfAReversalIsReported() throws SQLException {
     execute(
-        owner,
+        superuser,
         UNGUARDED,
         entry(BAD, "REVERSAL", REVERSAL),
         posting(BAD, ALICE, "DEBIT", 50),
@@ -337,7 +380,7 @@ class ReconciliationIT extends PostgresTestBase {
   @Test
   void aHeldAmountThatIsNotTheActiveHoldsIsReportedWithBothNumbers() throws SQLException {
     execute(
-        owner,
+        superuser,
         UNGUARDED,
         hold(HOLD, ALICE, BOB, 40),
         holdResult(HOLD, "ACTIVE"),
@@ -364,7 +407,7 @@ class ReconciliationIT extends PostgresTestBase {
   @Test
   void anOverdueHoldThatIsStillActiveIsNotADifference() throws SQLException {
     execute(
-        owner,
+        superuser,
         UNGUARDED,
         hold(HOLD, ALICE, BOB, 40),
         "UPDATE holds SET created_at = created_at - interval '30 days',"
@@ -381,14 +424,14 @@ class ReconciliationIT extends PostgresTestBase {
 
   @Test
   void aHoldResultWithNoHoldIsReported() throws SQLException {
-    execute(owner, holdResult(HOLD, "ACTIVE"));
+    execute(superuser, holdResult(HOLD, "ACTIVE"));
 
     assertOnly(Rule.RESULT_WITHOUT_ENTRY, HOLD);
   }
 
   @Test
   void aSuccessThatNamesNothingIsReportedByItsCaller() throws SQLException {
-    execute(owner, storedResult("'code', NULL").replace("uuidv7()", "'" + ALICE + "'"));
+    execute(superuser, storedResult("'code', NULL").replace("uuidv7()", "'" + ALICE + "'"));
 
     assertOnly(Rule.RESULT_WITHOUT_ENTRY, ALICE);
   }
@@ -396,7 +439,7 @@ class ReconciliationIT extends PostgresTestBase {
   @Test
   void aFeeResultWithNoEntryIsReported() throws SQLException {
     execute(
-        owner,
+        superuser,
         entryWithoutResult(BAD, "DEPOSIT", null),
         move(BAD, funding, ALICE, 10),
         resultWithFee(BAD, BAD_2));
@@ -407,7 +450,7 @@ class ReconciliationIT extends PostgresTestBase {
   @Test
   void aResultThatClaimsAnotherTransfersFeeIsReported() throws SQLException {
     execute(
-        owner,
+        superuser,
         entryWithoutResult(BAD, "DEPOSIT", null),
         move(BAD, funding, ALICE, 10),
         entryWithoutResult(BAD_2, "FEE", null),
@@ -421,7 +464,7 @@ class ReconciliationIT extends PostgresTestBase {
   @Test
   void aFeeResultThatNamesAnotherKindOfEntryIsReported() throws SQLException {
     execute(
-        owner,
+        superuser,
         entryWithoutResult(BAD, "DEPOSIT", null),
         move(BAD, funding, ALICE, 10),
         entryWithoutResult(BAD_2, "DEPOSIT", null),
@@ -434,7 +477,7 @@ class ReconciliationIT extends PostgresTestBase {
   @Test
   void aFeeThatTheTransfersResultDoesNotMentionIsReported() throws SQLException {
     execute(
-        owner,
+        superuser,
         entryWithoutResult(BAD, "FEE", null),
         move(BAD, ALICE, feeIncome, 3),
         fee(BAD, TRANSFER));
@@ -445,7 +488,7 @@ class ReconciliationIT extends PostgresTestBase {
   @Test
   void aFeeThatTwoResultsMentionIsReported() throws SQLException {
     execute(
-        owner,
+        superuser,
         entry(BAD, "FEE", null),
         move(BAD, ALICE, feeIncome, 3),
         fee(BAD, TRANSFER),
@@ -463,7 +506,7 @@ class ReconciliationIT extends PostgresTestBase {
   @Test
   void anEntryWhoseOnlyResultSaysItWasRefusedIsReported() throws SQLException {
     execute(
-        owner,
+        superuser,
         entryWithoutResult(BAD, "DEPOSIT", null),
         move(BAD, funding, ALICE, 10),
         storedResult("'code', 'INVALID_AMOUNT', 'entryId', '%s'".formatted(BAD)));
@@ -494,7 +537,7 @@ class ReconciliationIT extends PostgresTestBase {
     sql.addAll(Collections.nCopies(created, holdResult(HOLD, "ACTIVE")));
     sql.addAll(Collections.nCopies(released, holdResult(HOLD, "RELEASED")));
     sql.addAll(Collections.nCopies(expired, holdResult(HOLD, "EXPIRED")));
-    execute(owner, sql.toArray(String[]::new));
+    execute(superuser, sql.toArray(String[]::new));
 
     assertOnly(Rule.HOLD_WITHOUT_ITS_RESULTS, HOLD);
   }
@@ -512,7 +555,7 @@ class ReconciliationIT extends PostgresTestBase {
   void aCaptureThatDisagreesWithItsHoldIsReported(int payer, int payee, long captured)
       throws SQLException {
     execute(
-        owner,
+        superuser,
         UNGUARDED,
         customer(CAROL),
         balanceRow(CAROL),
@@ -527,7 +570,7 @@ class ReconciliationIT extends PostgresTestBase {
   @Test
   void aCaptureWhoseHoldIsNotCapturedIsReported() throws SQLException {
     execute(
-        owner,
+        superuser,
         entry(BAD, "CAPTURE", null),
         move(BAD, ALICE, BOB, 30),
         hold(HOLD, ALICE, BOB, 30),
@@ -540,7 +583,7 @@ class ReconciliationIT extends PostgresTestBase {
   @Test
   void aCaptureWithExtraPostingsIsReported() throws SQLException {
     execute(
-        owner,
+        superuser,
         UNGUARDED,
         entry(BAD, "CAPTURE", null),
         move(BAD, ALICE, BOB, 30),
@@ -554,7 +597,7 @@ class ReconciliationIT extends PostgresTestBase {
   @Test
   void aHoldCapturedByAnotherKindOfEntryIsReported() throws SQLException {
     execute(
-        owner,
+        superuser,
         UNGUARDED,
         finishedHold(HOLD, ALICE, BOB, 200, "CAPTURED", 200L, TRANSFER),
         holdResult(HOLD, "ACTIVE"));
@@ -574,7 +617,7 @@ class ReconciliationIT extends PostgresTestBase {
   void aRefundThatDoesNotFitItsTransferIsReported(int from, int to, long amount)
       throws SQLException {
     execute(
-        owner,
+        superuser,
         customer(CAROL),
         balanceRow(CAROL),
         // So that Carol has something to pay with.
@@ -589,7 +632,7 @@ class ReconciliationIT extends PostgresTestBase {
 
   @Test
   void aRefundEntryWithoutARefundRowIsReported() throws SQLException {
-    execute(owner, entry(BAD, "REFUND", null), move(BAD, BOB, ALICE, 30));
+    execute(superuser, entry(BAD, "REFUND", null), move(BAD, BOB, ALICE, 30));
 
     assertOnly(Rule.REFUND_MISMATCHES_TRANSFER, BAD);
   }
@@ -597,7 +640,7 @@ class ReconciliationIT extends PostgresTestBase {
   @Test
   void aRefundWithExtraPostingsIsReported() throws SQLException {
     execute(
-        owner,
+        superuser,
         entry(BAD, "REFUND", null),
         move(BAD, BOB, ALICE, 30),
         move(BAD, BOB, ALICE, 1),
@@ -608,7 +651,7 @@ class ReconciliationIT extends PostgresTestBase {
 
   @Test
   void aRefundRowOnAnotherKindOfEntryIsReported() throws SQLException {
-    execute(owner, UNGUARDED, refund(DEPOSIT, TRANSFER, 30));
+    execute(superuser, UNGUARDED, refund(DEPOSIT, TRANSFER, 30));
 
     assertOnly(Rule.REFUND_MISMATCHES_TRANSFER, DEPOSIT);
   }
@@ -616,7 +659,7 @@ class ReconciliationIT extends PostgresTestBase {
   @Test
   void refundsOfMoreThanTheTransferAreReported() throws SQLException {
     execute(
-        owner,
+        superuser,
         UNGUARDED,
         entry(BAD, "REFUND", null),
         move(BAD, BOB, ALICE, 150),
@@ -624,7 +667,7 @@ class ReconciliationIT extends PostgresTestBase {
     assertThat(service.reconcile().isClean()).isTrue();
 
     execute(
-        owner,
+        superuser,
         UNGUARDED,
         entry(id(22), "DEPOSIT", null),
         move(id(22), funding, BOB, 1),
@@ -638,7 +681,7 @@ class ReconciliationIT extends PostgresTestBase {
   @Test
   void aTransferBothRefundedAndReversedIsReported() throws SQLException {
     execute(
-        owner,
+        superuser,
         UNGUARDED,
         entry(BAD, "REFUND", null),
         move(BAD, BOB, ALICE, 20),
@@ -650,7 +693,7 @@ class ReconciliationIT extends PostgresTestBase {
   @Test
   void aReversalOfARefundIsReported() throws SQLException {
     execute(
-        owner,
+        superuser,
         UNGUARDED,
         entry(BAD_2, "REFUND", null),
         move(BAD_2, BOB, ALICE, 20),
@@ -665,21 +708,21 @@ class ReconciliationIT extends PostgresTestBase {
 
   @Test
   void aFeeEntryWithoutATransferIsReported() throws SQLException {
-    execute(owner, entry(BAD, "FEE", null), move(BAD, ALICE, feeIncome, 3));
+    execute(superuser, entry(BAD, "FEE", null), move(BAD, ALICE, feeIncome, 3));
 
     assertOnly(Rule.FEE_MISMATCHES_TRANSFER, BAD);
   }
 
   @Test
   void aFeeChargedToTheRecipientIsReported() throws SQLException {
-    execute(owner, entry(BAD, "FEE", null), move(BAD, BOB, feeIncome, 3), fee(BAD, TRANSFER));
+    execute(superuser, entry(BAD, "FEE", null), move(BAD, BOB, feeIncome, 3), fee(BAD, TRANSFER));
 
     assertOnly(Rule.FEE_MISMATCHES_TRANSFER, BAD);
   }
 
   @Test
   void aFeePaidToACustomerIsReported() throws SQLException {
-    execute(owner, entry(BAD, "FEE", null), move(BAD, ALICE, BOB, 3), fee(BAD, TRANSFER));
+    execute(superuser, entry(BAD, "FEE", null), move(BAD, ALICE, BOB, 3), fee(BAD, TRANSFER));
 
     assertOnly(Rule.FEE_MISMATCHES_TRANSFER, BAD);
   }
@@ -687,7 +730,7 @@ class ReconciliationIT extends PostgresTestBase {
   @Test
   void aFeeWithExtraPostingsIsReported() throws SQLException {
     execute(
-        owner,
+        superuser,
         entry(BAD, "FEE", null),
         move(BAD, ALICE, feeIncome, 3),
         move(BAD, ALICE, feeIncome, 1),
@@ -698,7 +741,7 @@ class ReconciliationIT extends PostgresTestBase {
 
   @Test
   void aFeeRowOnAnotherKindOfEntryIsReported() throws SQLException {
-    execute(owner, UNGUARDED, fee(DEPOSIT, TRANSFER));
+    execute(superuser, UNGUARDED, fee(DEPOSIT, TRANSFER));
 
     assertOnly(Rule.FEE_MISMATCHES_TRANSFER, DEPOSIT);
   }
@@ -709,9 +752,10 @@ class ReconciliationIT extends PostgresTestBase {
     Runnable commitATransfer =
         () -> {
           try {
-            // As the owner, because the runtime role cannot insert a key with its result in one go.
+            // As a superuser, because the runtime role cannot insert a key with its result in one
+            // go.
             execute(
-                owner,
+                superuser,
                 entry(BAD, "TRANSFER", null),
                 posting(BAD, ALICE, "DEBIT", 25),
                 posting(BAD, BOB, "CREDIT", 25),
@@ -751,7 +795,7 @@ class ReconciliationIT extends PostgresTestBase {
   }
 
   private UUID systemAccount(String code) {
-    return JdbcClient.create(owner)
+    return JdbcClient.create(superuser)
         .sql("SELECT id FROM accounts WHERE code = ?")
         .param(code)
         .query(UUID.class)
@@ -785,7 +829,7 @@ class ReconciliationIT extends PostgresTestBase {
     };
   }
 
-  private static DataSource dataSource(String database, String user, String password) {
+  private static DriverManagerDataSource dataSource(String database, String user, String password) {
     String url =
         "jdbc:postgresql://"
             + POSTGRES.getHost()
@@ -796,18 +840,15 @@ class ReconciliationIT extends PostgresTestBase {
     return new DriverManagerDataSource(url, user, password);
   }
 
-  /** Runs the statements on one connection, in one transaction unless there is only one. */
+  /** Runs the statements on one connection, in one transaction. */
   private static void execute(DataSource dataSource, String... sql) throws SQLException {
     try (Connection connection = dataSource.getConnection();
         Statement statement = connection.createStatement()) {
-      // CREATE DATABASE is not allowed inside a transaction.
-      connection.setAutoCommit(sql.length == 1);
+      connection.setAutoCommit(false);
       for (String each : sql) {
         statement.execute(each);
       }
-      if (sql.length > 1) {
-        connection.commit();
-      }
+      connection.commit();
     }
   }
 

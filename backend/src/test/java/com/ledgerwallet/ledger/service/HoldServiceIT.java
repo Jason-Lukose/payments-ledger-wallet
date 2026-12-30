@@ -580,12 +580,12 @@ class HoldServiceIT extends PaymentTestBase {
     assertThat(heldOn(aliceAccount)).isEqualTo(heldOnAlice);
   }
 
-  /** Moves the hold 30 days into the past. The owner must switch off its triggers to do that. */
+  /** Moves the hold 30 days into the past. Only a superuser can switch off triggers. */
   private static void makeOverdue(UUID hold) throws SQLException {
-    try (Connection owner = ownerConnection();
-        Statement triggersOff = owner.createStatement();
+    try (Connection superuser = superuserConnection();
+        Statement triggersOff = superuser.createStatement();
         PreparedStatement backdate =
-            owner.prepareStatement(
+            superuser.prepareStatement(
                 "UPDATE holds SET created_at = created_at - interval '30 days',"
                     + " expires_at = expires_at - interval '30 days' WHERE id = ?")) {
       triggersOff.execute("SET session_replication_role = replica");

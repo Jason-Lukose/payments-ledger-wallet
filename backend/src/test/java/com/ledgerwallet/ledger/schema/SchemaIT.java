@@ -133,6 +133,26 @@ class SchemaIT extends PostgresTestBase {
             SQLException.class, e -> assertThat(e.getSQLState()).isEqualTo(PERMISSION_DENIED));
   }
 
+  /** A superuser could switch off every rule at once, and run programs on the database server. */
+  @Test
+  void neitherOfTheApplicationsRolesIsASuperuser() throws SQLException {
+    assertThat(
+            query(
+                """
+                SELECT rolname FROM pg_roles
+                 WHERE rolname LIKE 'ledger%' AND NOT rolsuper AND NOT rolcreaterole
+                   AND NOT rolcreatedb AND NOT rolreplication AND NOT rolbypassrls
+                 ORDER BY rolname
+                """))
+        .containsExactly("ledger_app", "ledger_owner");
+    for (String sql :
+        List.of("SET session_replication_role = replica", "COPY (SELECT 1) TO PROGRAM 'true'")) {
+      assertThatThrownBy(() -> query(sql))
+          .isInstanceOfSatisfying(
+              SQLException.class, e -> assertThat(e.getSQLState()).isEqualTo(PERMISSION_DENIED));
+    }
+  }
+
   private static Connection connect(String user, String password) throws SQLException {
     return DriverManager.getConnection(POSTGRES.getJdbcUrl(), user, password);
   }

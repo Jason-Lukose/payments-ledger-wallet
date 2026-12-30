@@ -5,8 +5,11 @@ services:
     image: postgres:18.7
     environment:
       POSTGRES_DB: ${LEDGER_DB_NAME}
-      POSTGRES_USER: ledger_owner
-      POSTGRES_PASSWORD: ${LEDGER_OWNER_PASSWORD}
+      # The superuser. Only the scripts in db/init use it; they create the application's two roles.
+      # The default lets an .env written before this setting was added keep working.
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${LEDGER_SUPERUSER_PASSWORD:-local-superuser-only}
+      LEDGER_OWNER_PASSWORD: ${LEDGER_OWNER_PASSWORD}
       LEDGER_APP_PASSWORD: ${LEDGER_APP_PASSWORD}
     ports:
       - "127.0.0.1:${LEDGER_DB_PORT}:5432"

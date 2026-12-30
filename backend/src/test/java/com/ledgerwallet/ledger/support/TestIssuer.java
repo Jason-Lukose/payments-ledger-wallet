@@ -7,6 +7,7 @@ import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.JWSHeader;
 import com.nimbusds.jose.JWSSigner;
 import com.nimbusds.jose.crypto.RSASSASigner;
+import com.nimbusds.jose.jwk.JWK;
 import com.nimbusds.jose.jwk.JWKSet;
 import com.nimbusds.jose.jwk.RSAKey;
 import com.nimbusds.jose.jwk.gen.RSAKeyGenerator;
@@ -19,8 +20,11 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.time.Instant;
 import java.util.Date;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Stands in for Keycloak: signs tokens with its own key and publishes that key at the same path.
@@ -31,6 +35,8 @@ public final class TestIssuer {
 
   public static final RSAKey KEY = newKey("test-key");
 
+  private static final List<JWK> PUBLISHED = new CopyOnWriteArrayList<>(List.of(KEY.toPublicJWK()));
+  private static final AtomicInteger FETCHES = new AtomicInteger();
   private static final HttpServer SERVER = start();
   private static volatile boolean down;
 
@@ -43,6 +49,16 @@ public final class TestIssuer {
   /** While down, every request for the keys fails. */
   public static void setDown(boolean isDown) {
     down = isDown;
+  }
+
+  /** Adds a key to the published ones, as Keycloak does when it starts to use a new one. */
+  public static void publish(RSAKey key) {
+    PUBLISHED.add(key.toPublicJWK());
+  }
+
+  /** How often anyone has asked for the keys. */
+  public static int fetches() {
+    return FETCHES.get();
   }
 
   /** The claims that Keycloak puts in an ordinary user's access token. */
@@ -107,7 +123,6 @@ public final class TestIssuer {
   }
 
   private static HttpServer start() {
-    byte[] keys = new JWKSet(KEY.toPublicJWK()).toString().getBytes(UTF_8);
     try {
       HttpServer server =
           HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
@@ -115,10 +130,12 @@ public final class TestIssuer {
           "/realms/ledger/protocol/openid-connect/certs",
           exchange -> {
             try (exchange) {
+              FETCHES.incrementAndGet();
               if (down) {
                 exchange.sendResponseHeaders(503, -1);
                 return;
               }
+              byte[] keys = new JWKSet(PUBLISHED).toString().getBytes(UTF_8);
               exchange.getResponseHeaders().set("Content-Type", "application/json");
               exchange.sendResponseHeaders(200, keys.length);
               exchange.getResponseBody().write(keys);
