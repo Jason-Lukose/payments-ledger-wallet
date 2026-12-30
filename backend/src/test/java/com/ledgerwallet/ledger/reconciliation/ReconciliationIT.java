@@ -453,7 +453,11 @@ class ReconciliationIT extends PostgresTestBase {
         move(BAD_2, funding, ALICE, 10),
         resultWithFee(BAD_2, BAD));
 
-    assertOnly(Rule.ENTRY_WITHOUT_ONE_RESULT, BAD);
+    // The second claim is also by the wrong entry: a deposit has no fee.
+    assertThat(service.reconcile().ruleViolations())
+        .containsExactly(
+            new RuleViolation(Rule.FEE_CLAIMED_BY_ANOTHER_TRANSFER, BAD),
+            new RuleViolation(Rule.ENTRY_WITHOUT_ONE_RESULT, BAD));
   }
 
   @Test
