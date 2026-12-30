@@ -44,7 +44,7 @@ class ProfileController {
   @ApiResponse(
       responseCode = "200",
       content = @Content(schema = @Schema(implementation = Recipient.class)))
-  @Refusals(ErrorCode.NOT_FOUND)
+  @Refusals({ErrorCode.NOT_FOUND, ErrorCode.TOO_MANY_REQUESTS})
   @GetMapping("/v1/recipients/{username}")
   ResponseEntity<?> recipient(@PathVariable String username) {
     return profiles

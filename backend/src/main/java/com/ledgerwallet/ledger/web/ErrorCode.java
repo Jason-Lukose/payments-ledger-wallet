@@ -28,6 +28,10 @@ public enum ErrorCode {
       "This username or display name cannot be used for a wallet."),
   PROFILE_REQUIRED(
       HttpStatus.UNPROCESSABLE_CONTENT, "You have no wallet yet. Open it first with GET /v1/me."),
+  TOO_MANY_REQUESTS(
+      HttpStatus.TOO_MANY_REQUESTS,
+      "You sent too many requests, so this one was not carried out."
+          + " Send it again after the number of seconds in Retry-After."),
   // The next three may follow a commit whose answer was lost, so they must not say that no money
   // moved.
   INTERNAL_ERROR(

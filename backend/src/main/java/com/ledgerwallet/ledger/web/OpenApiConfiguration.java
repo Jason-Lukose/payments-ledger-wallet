@@ -6,8 +6,10 @@ import io.swagger.v3.core.converter.ModelConverters;
 import io.swagger.v3.core.util.Json;
 import io.swagger.v3.oas.models.Components;
 import io.swagger.v3.oas.models.OpenAPI;
+import io.swagger.v3.oas.models.headers.Header;
 import io.swagger.v3.oas.models.info.Info;
 import io.swagger.v3.oas.models.media.Content;
+import io.swagger.v3.oas.models.media.IntegerSchema;
 import io.swagger.v3.oas.models.media.MediaType;
 import io.swagger.v3.oas.models.media.Schema;
 import io.swagger.v3.oas.models.responses.ApiResponse;
@@ -27,6 +29,7 @@ import org.springdoc.core.customizers.OperationCustomizer;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpHeaders;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.method.HandlerMethod;
@@ -109,6 +112,12 @@ class OpenApiConfiguration {
           operation
               .getResponses()
               .addApiResponse(status.toString(), response(String.join(", ", names))));
+      ApiResponse tooMany = operation.getResponses().get("429");
+      if (tooMany != null) {
+        tooMany.addHeaderObject(
+            HttpHeaders.RETRY_AFTER,
+            new Header().description("Seconds to wait").schema(new IntegerSchema()));
+      }
       return operation;
     };
   }
@@ -128,7 +137,8 @@ class OpenApiConfiguration {
           List.of(
               ErrorCode.MISSING_HEADER,
               ErrorCode.VALIDATION_FAILED,
-              ErrorCode.REQUEST_IN_PROGRESS));
+              ErrorCode.REQUEST_IN_PROGRESS,
+              ErrorCode.TOO_MANY_REQUESTS));
       stored.add(MoneyResult.Code.IDEMPOTENCY_KEY_REUSED);
     }
     if (has(method, RequestBody.class)) {
