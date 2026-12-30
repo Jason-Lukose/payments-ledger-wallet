@@ -6,29 +6,39 @@ import com.ledgerwallet.ledger.domain.Money;
 import com.ledgerwallet.ledger.service.Ledger.LockedAccount;
 import com.ledgerwallet.ledger.service.MoneyResult.Code;
 import com.ledgerwallet.ledger.service.MoneyResult.Completed;
+import com.ledgerwallet.ledger.service.MoneyResult.Fee;
 import com.ledgerwallet.ledger.service.MoneyResult.Rejected;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 
 /**
  * Deposits and transfers. Each runs once per idempotency key (see {@link IdempotentExecutor}),
  * locks the balances, decides under those locks whether to refuse, and only then writes.
+ *
+ * <p>A transfer may cost its sender a fee. It is posted as an entry of its own, so the transfer's
+ * entry always shows exactly what the recipient got, but in the same transaction.
  */
 @Service
+@EnableConfigurationProperties(PaymentProperties.class)
 public class TransferService {
 
   private final JdbcClient jdbc;
   private final Ledger ledger;
   private final IdempotentExecutor executor;
+  private final long feeMinor;
 
-  TransferService(JdbcClient jdbc, Ledger ledger, IdempotentExecutor executor) {
+  TransferService(
+      JdbcClient jdbc, Ledger ledger, IdempotentExecutor executor, PaymentProperties payments) {
     this.jdbc = jdbc;
     this.ledger = ledger;
     this.executor = executor;
+    this.feeMinor = payments.transferFee();
   }
 
   public MoneyResult deposit(DepositCommand command) {
@@ -60,12 +70,7 @@ public class TransferService {
 
   private MoneyResult depositLocked(DepositCommand command) {
     Money amount = command.amount();
-    UUID funding =
-        jdbc.sql("SELECT id FROM accounts WHERE code = 'TEST_FUNDING' AND currency = :currency")
-            .param("currency", amount.currency())
-            .query(UUID.class)
-            .optional()
-            .orElse(null);
+    UUID funding = systemAccount("TEST_FUNDING", amount.currency());
     List<UUID> ids = new ArrayList<>(List.of(command.accountId()));
     if (funding != null) {
       ids.add(funding);
@@ -92,30 +97,28 @@ public class TransferService {
 
   private MoneyResult transferLocked(TransferCommand command) {
     Money amount = command.amount();
-    Map<UUID, LockedAccount> accounts =
-        ledger.lock(List.of(command.fromAccountId(), command.toAccountId()));
+    boolean charged = feeMinor > 0;
+    UUID feeIncome = charged ? systemAccount("FEE_INCOME", amount.currency()) : null;
+    List<UUID> ids = new ArrayList<>(List.of(command.fromAccountId(), command.toAccountId()));
+    // Only when there is a fee: every transfer that locks this account waits for the one before.
+    if (feeIncome != null) {
+      ids.add(feeIncome);
+    }
+    Map<UUID, LockedAccount> accounts = ledger.lock(ids);
+
+    Optional<Code> refusal =
+        PaymentRules.refusal(
+            command.callerId(), command.fromAccountId(), command.toAccountId(), amount, accounts);
+    if (refusal.isPresent()) {
+      return new Rejected(refusal.get());
+    }
     LockedAccount from = accounts.get(command.fromAccountId());
     LockedAccount to = accounts.get(command.toAccountId());
-
-    if (!amount.isPositive()) {
-      return new Rejected(Code.INVALID_AMOUNT);
+    if (charged && feeIncome == null) {
+      return new Rejected(Code.UNSUPPORTED_CURRENCY);
     }
-    if (command.fromAccountId().equals(command.toAccountId())) {
-      return new Rejected(Code.SAME_ACCOUNT);
-    }
-    // Someone else's account is reported as missing, so a caller cannot probe for accounts.
-    if (from == null || !command.callerId().equals(from.ownerId())) {
-      return new Rejected(Code.ACCOUNT_NOT_FOUND);
-    }
-    // System accounts have no owner and cannot be paid into.
-    if (to == null || to.ownerId() == null) {
-      return new Rejected(Code.ACCOUNT_NOT_FOUND);
-    }
-    if (!from.balance().currency().equals(amount.currency())
-        || !to.balance().currency().equals(amount.currency())) {
-      return new Rejected(Code.CURRENCY_MISMATCH);
-    }
-    if (from.balance().minorUnits() < amount.minorUnits()) {
+    // Subtracting cannot overflow here, while amount + fee could.
+    if (from.available().minus(amount).minorUnits() < feeMinor) {
       return new Rejected(Code.INSUFFICIENT_FUNDS);
     }
 
@@ -135,6 +138,32 @@ public class TransferService {
             .param("entry", entryId)
             .query(UUID.class)
             .single();
-    return new Completed(entryId, transferId, from.id(), to.id(), amount);
+    Fee fee = charged ? chargeFee(transferId, from.id(), feeIncome, amount.currency()) : null;
+    return new Completed(entryId, transferId, from.id(), to.id(), amount, fee);
+  }
+
+  private Fee chargeFee(UUID transferId, UUID sender, UUID feeIncome, String currency) {
+    Money amount = new Money(feeMinor, currency);
+    UUID entryId = ledger.post(JournalEntry.move(EntryType.FEE, sender, feeIncome, amount));
+    jdbc.sql(
+            """
+            INSERT INTO transfer_fees (transfer_id, entry_id, currency)
+            VALUES (:transfer, :entry, :currency)
+            """)
+        .param("transfer", transferId)
+        .param("entry", entryId)
+        .param("currency", currency)
+        .update();
+    return new Fee(entryId, amount);
+  }
+
+  /** Null if there is none in this currency. Safe to read before locking: accounts never change. */
+  private UUID systemAccount(String code, String currency) {
+    return jdbc.sql("SELECT id FROM accounts WHERE code = :code AND currency = :currency")
+        .param("code", code)
+        .param("currency", currency)
+        .query(UUID.class)
+        .optional()
+        .orElse(null);
   }
 }

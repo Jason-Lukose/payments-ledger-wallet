@@ -23,6 +23,7 @@ abstract class ServiceTestBase extends PostgresTestBase {
   @Autowired JdbcClient jdbc;
   @Autowired DataSource dataSource;
   @Autowired LedgerProperties properties;
+  @Autowired PaymentProperties payments;
 
   static Money usd(long cents) {
     return new Money(cents, "USD");
@@ -38,9 +39,17 @@ abstract class ServiceTestBase extends PostgresTestBase {
   }
 
   TransferService serviceOver(InterceptedDataSource.Hook hook, LedgerProperties settings) {
+    Wiring over = wire(hook, settings);
+    return new TransferService(over.client, over.ledger, over.executor, payments);
+  }
+
+  record Wiring(JdbcClient client, Ledger ledger, IdempotentExecutor executor) {}
+
+  /** What every money service is built from, over a connection the test can watch or break. */
+  Wiring wire(InterceptedDataSource.Hook hook, LedgerProperties settings) {
     DataSource intercepted = new InterceptedDataSource(dataSource, hook);
     JdbcClient client = JdbcClient.create(intercepted);
-    return new TransferService(
+    return new Wiring(
         client,
         new Ledger(client),
         new IdempotentExecutor(client, new JdbcTransactionManager(intercepted), settings));
