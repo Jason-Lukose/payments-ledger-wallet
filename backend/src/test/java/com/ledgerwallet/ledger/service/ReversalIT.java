@@ -134,6 +134,23 @@ class ReversalIT extends ServiceTestBase {
   }
 
   @Test
+  void nobodyCanReverseAnEntryOfTheirOwnAccount() {
+    Completed transfer =
+        completed(
+            transferService.transfer(new TransferCommand(alice, newKey(), from, to, usd(90))));
+
+    for (UUID side : List.of(alice, bob)) {
+      assertThat(reversalService.reverse(new ReversalCommand(side, newKey(), transfer.entryId())))
+          .isEqualTo(new Rejected(Code.OWN_ENTRY_REVERSAL));
+    }
+    assertThat(balanceOf(from)).isEqualTo(410);
+    assertThat(balanceOf(to)).isEqualTo(90);
+
+    completed(reverse(newKey(), transfer.entryId())); // by someone else
+    assertThat(balanceOf(from)).isEqualTo(500);
+  }
+
+  @Test
   void anUnknownEntryIsNotFound() {
     assertThat(reverse(newKey(), UUID.randomUUID())).isEqualTo(new Rejected(Code.ENTRY_NOT_FOUND));
   }

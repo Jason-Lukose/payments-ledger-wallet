@@ -260,6 +260,10 @@ final class LedgerModel {
     if (original == null) {
       return new Rejected(Code.ENTRY_NOT_FOUND);
     }
+    // Nobody decides about their own money, operator or not.
+    if (isOwner(c.callerId(), original.from()) || isOwner(c.callerId(), original.to())) {
+      return new Rejected(Code.OWN_ENTRY_REVERSAL);
+    }
     if (!original.canBeReversed()) {
       return new Rejected(Code.ENTRY_NOT_REVERSIBLE);
     }
@@ -284,6 +288,15 @@ final class LedgerModel {
     Code refusal = paymentRefusal(c.callerId(), c.payerAccountId(), c.payeeAccountId(), c.amount());
     if (refusal != null) {
       return new Rejected(refusal);
+    }
+    // At most ten at a time from one payer to one payee. Overdue ones no longer count.
+    long active =
+        holds.stream()
+            .filter(h -> h.payer.equals(c.payerAccountId()) && h.payee.equals(c.payeeAccountId()))
+            .filter(h -> h.state == HoldState.ACTIVE)
+            .count();
+    if (active >= 10) {
+      return new Rejected(Code.TOO_MANY_HOLDS);
     }
     if (c.amount().minorUnits() > available(c.payerAccountId())) {
       return new Rejected(Code.INSUFFICIENT_FUNDS);

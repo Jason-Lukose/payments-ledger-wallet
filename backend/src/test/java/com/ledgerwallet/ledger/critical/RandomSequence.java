@@ -62,6 +62,7 @@ final class RandomSequence {
   private final long seed;
   private final SplittableRandom random;
   private final boolean makesHoldsOverdue;
+  private final boolean makesManyHolds;
   private final TransferService transfers;
   private final long fee;
   private final LedgerModel model;
@@ -78,6 +79,7 @@ final class RandomSequence {
     this.tally = tally;
     this.random = new SplittableRandom(seed);
     this.makesHoldsOverdue = random.nextInt(5) == 0;
+    this.makesManyHolds = random.nextInt(8) == 0;
     boolean charged = random.nextBoolean();
     this.transfers = charged ? ledger.transfersWithFee() : ledger.transfers();
     this.fee = charged ? ledger.fee() : 0;
@@ -120,6 +122,13 @@ final class RandomSequence {
 
     int length = 5 + random.nextInt(26);
     for (int step = 0; step < length; step++) {
+      if (makesManyHolds && step == 2) { // once there is money
+        // Chance alone would almost never reach the limit on active holds.
+        for (int i = 0; i < 12; i++) {
+          sendAndCompare("hold", commands.smallHold());
+          assertAmounts();
+        }
+      }
       boolean waiting = model.holds().stream().anyMatch(Hold::isUnfinished);
       if (makesHoldsOverdue && waiting && commands.chance(35)) {
         letTimePass(commands);
@@ -207,7 +216,10 @@ final class RandomSequence {
       kind = "transfer";
       command = commands.transfer();
     }
+    sendAndCompare(kind, command);
+  }
 
+  private void sendAndCompare(String kind, Object command) {
     record(kind, names.describe(command));
     MoneyResult actual = send(command);
     int keysBefore = model.storedKeys();

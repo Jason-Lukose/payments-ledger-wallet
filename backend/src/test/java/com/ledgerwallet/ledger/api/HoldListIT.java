@@ -79,8 +79,8 @@ class HoldListIT extends WalletTestBase {
       // Three in a row for each side, so that pages end inside and between the two.
       String id = i / 3 % 2 == 0 ? hold(alice, bob, 1) : hold(bob, alice, 1);
       newestFirst.addFirst(id);
-      if (i == 0 || i == 10) {
-        User payee = i == 0 ? bob : alice;
+      if (i == 0 || i == 7 || i == 10) {
+        User payee = i == 10 ? alice : bob;
         ok(post(payee, "/v1/holds/" + id + "/release", newKey(), null));
       } else {
         activeOnly.addFirst(id);
@@ -135,7 +135,9 @@ class HoldListIT extends WalletTestBase {
         payers.add(
             threads.submit(() -> {
               while (!stop.get()) {
-                hold(payer, bob, 1);
+                // Released at once, because only ten can be active. The list still has them all.
+                String id = hold(payer, bob, 1);
+                ok(post(bob, "/v1/holds/" + id + "/release", newKey(), null));
               }
             }));
       }

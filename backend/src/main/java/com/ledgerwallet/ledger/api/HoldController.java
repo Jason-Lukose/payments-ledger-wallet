@@ -85,7 +85,12 @@ class HoldController {
       content = @Content(schema = @Schema(implementation = HoldReceipt.class)))
   @Refusals(
       value = {ErrorCode.PROFILE_REQUIRED, ErrorCode.RECIPIENT_NOT_FOUND},
-      stored = {Code.INSUFFICIENT_FUNDS, Code.CURRENCY_MISMATCH, Code.SAME_ACCOUNT})
+      stored = {
+        Code.INSUFFICIENT_FUNDS,
+        Code.CURRENCY_MISMATCH,
+        Code.SAME_ACCOUNT,
+        Code.TOO_MANY_HOLDS
+      })
   @PostMapping("/v1/holds")
   ResponseEntity<?> createHold(
       @AuthenticationPrincipal Caller caller,

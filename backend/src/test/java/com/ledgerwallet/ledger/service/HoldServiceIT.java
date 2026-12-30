@@ -222,6 +222,56 @@ class HoldServiceIT extends PaymentTestBase {
   }
 
   @Test
+  void onlyTenHoldsForOnePayeeCanBeActive() throws SQLException {
+    UUID first = hold(1);
+    UUID second = hold(1);
+    for (int i = 3; i <= 10; i++) {
+      hold(1);
+    }
+    assertRefused(Code.TOO_MANY_HOLDS, create(newKey(), 1));
+    assertThat(heldOn(aliceAccount)).isEqualTo(10);
+
+    // Someone else can still be paid, and Bob can still hold money for Alice.
+    UUID carolAccount = openAccount(UUID.randomUUID());
+    assertThat(
+            holdService.create(
+                new CreateHoldCommand(alice, newKey(), aliceAccount, carolAccount, usd(1))))
+        .isInstanceOf(HoldChanged.class);
+    bobDeposits(5);
+    assertThat(
+            holdService.create(
+                new CreateHoldCommand(bob, newKey(), bobAccount, aliceAccount, usd(1))))
+        .isInstanceOf(HoldChanged.class);
+
+    // Each one that ends makes room for one more. An overdue one does so before the job runs.
+    moved(capture(newKey(), first, 1));
+    hold(1);
+    makeOverdue(second);
+    hold(1);
+    assertRefused(Code.TOO_MANY_HOLDS, create(newKey(), 1));
+  }
+
+  @Test
+  void twoSimultaneousHoldsCannotBothTakeTheLastPlace() throws Exception {
+    for (int i = 1; i <= 9; i++) {
+      hold(1);
+    }
+    Pause pause = new Pause();
+
+    Race<MoneyResult, MoneyResult> race =
+        race(
+            pause,
+            () ->
+                holdServiceOver(pause)
+                    .create(
+                        new CreateHoldCommand(alice, newKey(), aliceAccount, bobAccount, usd(1))),
+            () -> create(newKey(), 1));
+
+    assertThat(race.first()).isInstanceOf(HoldChanged.class);
+    assertRefused(Code.TOO_MANY_HOLDS, race.second());
+  }
+
+  @Test
   void heldMoneyCannotBeSentOrHeldAgain() {
     hold(400);
 

@@ -56,6 +56,10 @@ public sealed interface MoneyResult {
     ENTRY_NOT_REVERSIBLE,
     /** An account that would give the money back no longer has it. */
     REVERSAL_INSUFFICIENT_FUNDS,
+    /** The caller owns an account in the entry. Someone else has to decide. */
+    OWN_ENTRY_REVERSAL,
+    /** The payer already has as many active holds for this payee as are allowed. */
+    TOO_MANY_HOLDS,
     /** No such hold, or the caller may not finish it: the two look the same. */
     HOLD_NOT_FOUND,
     /** Already captured or released. */

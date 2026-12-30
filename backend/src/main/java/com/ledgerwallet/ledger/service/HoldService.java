@@ -36,6 +36,12 @@ public class HoldService {
 
   private static final Logger log = LoggerFactory.getLogger(HoldService.class);
 
+  /**
+   * Active holds from one payer to one payee. A payee has to act on each one, so without a limit a
+   * stranger could bury the real ones under a hundred holds of one cent.
+   */
+  static final int MAX_ACTIVE_PER_PAYEE = 10;
+
   /** Only what never changes, so it can be read before locking. An account's owner never does. */
   private record Hold(
       UUID id, UUID payerId, UUID payeeId, UUID payeeOwnerId, Money amount, Instant expiresAt) {}
@@ -136,6 +142,10 @@ public class HoldService {
     }
     LockedAccount payer = accounts.get(command.payerAccountId());
     LockedAccount payee = accounts.get(command.payeeAccountId());
+    // Counted under the payer's lock, which every new hold of this payer needs.
+    if (activeHolds(payer.id(), payee.id()) >= MAX_ACTIVE_PER_PAYEE) {
+      return new Rejected(Code.TOO_MANY_HOLDS);
+    }
     if (payer.available().minorUnits() < amount.minorUnits()) {
       return new Rejected(Code.INSUFFICIENT_FUNDS);
     }
@@ -163,6 +173,20 @@ public class HoldService {
                 payee.id(),
                 amount,
                 row.getObject("expires_at", OffsetDateTime.class).toInstant()))
+        .single();
+  }
+
+  /** Overdue ones don't count: the payee sees them as expired already. */
+  private int activeHolds(UUID payerId, UUID payeeId) {
+    return jdbc.sql(
+            """
+            SELECT count(*) FROM holds
+             WHERE payer_account_id = :payer AND payee_account_id = :payee
+               AND status = 'ACTIVE' AND expires_at > clock_timestamp()
+            """)
+        .param("payer", payerId)
+        .param("payee", payeeId)
+        .query(Integer.class)
         .single();
   }
 

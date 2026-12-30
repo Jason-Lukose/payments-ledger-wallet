@@ -432,7 +432,7 @@
                 }
               }
             },
-            "description" : "IDEMPOTENCY_KEY_REUSED, ENTRY_NOT_REVERSIBLE, ALREADY_REVERSED, ALREADY_REFUNDED, REVERSAL_INSUFFICIENT_FUNDS"
+            "description" : "IDEMPOTENCY_KEY_REUSED, OWN_ENTRY_REVERSAL, ENTRY_NOT_REVERSIBLE, ALREADY_REVERSED, ALREADY_REFUNDED, REVERSAL_INSUFFICIENT_FUNDS"
           },
           "429" : {
             "content" : {
@@ -673,7 +673,7 @@
                 }
               }
             },
-            "description" : "PROFILE_REQUIRED, IDEMPOTENCY_KEY_REUSED, INSUFFICIENT_FUNDS, CURRENCY_MISMATCH, SAME_ACCOUNT"
+            "description" : "PROFILE_REQUIRED, IDEMPOTENCY_KEY_REUSED, INSUFFICIENT_FUNDS, CURRENCY_MISMATCH, SAME_ACCOUNT, TOO_MANY_HOLDS"
           },
           "429" : {
             "content" : {
