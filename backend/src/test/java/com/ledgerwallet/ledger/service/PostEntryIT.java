@@ -77,6 +77,29 @@ class PostEntryIT extends ServiceTestBase {
   }
 
   @Test
+  void aConstraintFailureDoesNotQuoteTheRow() {
+    UUID poor = openFunded(UUID.randomUUID(), 77);
+    UUID other = openAccount(UUID.randomUUID());
+    Ledger ledger = new Ledger(jdbc);
+    TransactionTemplate transaction =
+        new TransactionTemplate(new JdbcTransactionManager(dataSource));
+
+    // Skips the funds check on purpose, so that PostgreSQL's own check refuses it.
+    assertThatThrownBy(() ->
+            transaction.execute(status ->
+                ledger.post(JournalEntry.move(EntryType.TRANSFER, poor, other, usd(100)))))
+        .hasStackTraceContaining("account_balances_not_negative")
+        .satisfies(failure -> {
+          for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+            assertThat(cause.getMessage())
+                .doesNotContain("Failing row")
+                .doesNotContain(poor.toString());
+          }
+        });
+    assertThat(balanceOf(poor)).isEqualTo(77);
+  }
+
+  @Test
   void refusesToWriteOutsideATransaction() {
     Ledger ledger = new Ledger(jdbc);
 
