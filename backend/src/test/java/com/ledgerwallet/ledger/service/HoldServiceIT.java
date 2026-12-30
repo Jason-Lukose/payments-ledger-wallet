@@ -18,6 +18,7 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -383,6 +384,9 @@ class HoldServiceIT extends PaymentTestBase {
 
   @Test
   void aCaptureThatBeatTheDeadlineIsLeftAloneByTheJob() throws Exception {
+    holdService.expireOverdue(); // so that the job below has only this hold to look at
+    AtomicInteger jobWrites = new AtomicInteger();
+    HoldService job = holdServiceOver(sql -> countWrite(sql, jobWrites));
     Pause pause = new Pause();
     HoldService pausing = holdServiceOver(pause);
     UUID hold = changed(holdServiceOver(sql -> {}, SHORT).create(createCommand(200))).holdId();
@@ -392,9 +396,11 @@ class HoldServiceIT extends PaymentTestBase {
             pause,
             () -> pausing.capture(new CaptureHoldCommand(bob, newKey(), hold, usd(200))),
             () -> waitUntilOverdue(hold),
-            holdService::expireOverdue);
+            job::expireOverdue);
 
     moved(race.first());
+    // It must see for itself that the hold is finished, not try and be stopped by PostgreSQL.
+    assertThat(jobWrites).hasValue(0);
     assertHold(hold, "CAPTURED", 0);
     assertBalances(300, 200);
   }
@@ -425,10 +431,14 @@ class HoldServiceIT extends PaymentTestBase {
     Pause pause = new Pause();
     HoldService pausing = holdServiceOver(pause);
 
-    Race<Integer, Integer> race = race(pause, pausing::expireOverdue, holdService::expireOverdue);
+    AtomicInteger secondsWrites = new AtomicInteger();
+    HoldService second = holdServiceOver(sql -> countWrite(sql, secondsWrites));
+
+    Race<Integer, Integer> race = race(pause, pausing::expireOverdue, second::expireOverdue);
 
     assertThat(race.first()).isEqualTo(1);
     assertThat(race.second()).isZero();
+    assertThat(secondsWrites).hasValue(0);
     assertHold(hold, "EXPIRED", 100);
   }
 
@@ -489,6 +499,12 @@ class HoldServiceIT extends PaymentTestBase {
   private static HoldChanged changed(MoneyResult result) {
     assertThat(result).isInstanceOf(HoldChanged.class);
     return (HoldChanged) result;
+  }
+
+  private static void countWrite(String sql, AtomicInteger writes) {
+    if (sql.startsWith("UPDATE")) {
+      writes.incrementAndGet();
+    }
   }
 
   private String statusOf(UUID hold) {
