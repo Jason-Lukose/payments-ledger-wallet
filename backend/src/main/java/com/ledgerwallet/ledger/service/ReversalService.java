@@ -23,8 +23,9 @@ import org.springframework.stereotype.Service;
  * <p>A transfer and its fee are two entries, reversed separately. Reversing a capture leaves the
  * hold CAPTURED: the capture did happen, and the money goes back as ordinary available balance.
  *
- * <p><b>There is no permission check here:</b> any caller can reverse any entry. Nothing exposes
- * this service yet. Milestone 2 must restrict it to an operator role before it does.
+ * <p><b>There is no permission check here:</b> any caller can reverse any entry. The API allows
+ * only operators to reach it, with the rule for {@code /v1/entries/**} in {@code
+ * SecurityConfiguration}.
  */
 @Service
 public class ReversalService {

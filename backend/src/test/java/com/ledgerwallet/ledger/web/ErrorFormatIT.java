@@ -75,7 +75,7 @@ class ErrorFormatIT extends ApiTestBase {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"/", "/v1/nothing", "/error", "/test/caller/"})
+  @ValueSource(strings = {"/", "/v1/nothing", "/error", "/test/caller/", "/v3/api-docs"})
   void anUnknownPath(String path) {
     assertProblem(get(path, token), 404, "NOT_FOUND");
   }

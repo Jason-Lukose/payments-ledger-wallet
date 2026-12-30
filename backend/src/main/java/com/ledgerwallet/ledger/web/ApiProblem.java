@@ -2,6 +2,7 @@ package com.ledgerwallet.ledger.web;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import java.util.UUID;
+import org.jspecify.annotations.Nullable;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -16,7 +17,8 @@ import org.springframework.http.ResponseEntity;
  * @param errorId finds the matching log line; null, and left out, when nothing was logged
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
-public record ApiProblem(String title, int status, String code, String detail, UUID errorId) {
+public record ApiProblem(
+    String title, int status, String code, String detail, @Nullable UUID errorId) {
 
   static ApiProblem of(HttpStatus status, String code, String detail) {
     return new ApiProblem(status.getReasonPhrase(), status.value(), code, detail, null);
