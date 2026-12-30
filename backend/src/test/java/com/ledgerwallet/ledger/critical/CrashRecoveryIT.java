@@ -254,7 +254,8 @@ class CrashRecoveryIT extends OwnDatabaseTestBase {
         assertThat(committed).as("PostgreSQL had the COMMIT and finishes it").isTrue();
       }
       case AFTER_COMMIT -> {
-        assertThat(atTheKill).noneMatch(backend -> backend.state().startsWith("idle in"));
+        assertThat(atTheKill)
+            .noneMatch(backend -> String.valueOf(backend.state()).startsWith("idle in"));
         assertThat(atTheKill).extracting(Backend::query).contains(point.lastOnServer);
         assertThat(visibleAtTheKill).isTrue();
         assertThat(committed).isTrue();
