@@ -6,33 +6,35 @@ double-entry ledger and a SwiftUI wallet. It makes sure a payment happens exactl
 always right, and suspicious transfers are stopped before money moves.
 
 ## Current status
-Milestone: 1 (Ledger core), not started. Waiting for approval of `PLAN.md`.
-Done: requirements read, tool versions checked (2026-12-29), design questions answered.
-Next: `PLAN.md` task 1.
-Known issues: none in code (there is no code yet). Machine setup gaps are listed under
-"Before task 1" in `PLAN.md`.
+Milestone: 1 (Ledger core), built; final acceptance check in progress.
+Done: schema and database rules, deposit, transfer, reversal, idempotency, conflict retries,
+reconciliation, the six critical tests, `make run` demo, CI.
+Next: Milestone 2 (Secure API), after approval. It must restrict reversals to an operator role.
+Known issues: see "Known limitations" in `README.md`.
 
 ## Commands
-None of these exist yet. `PLAN.md` task 1 creates the Makefile; delete this line when they work.
 
 | Purpose | Command |
 |---|---|
 | Setup | `make setup` |
-| Run | `make run` |
-| Test | `make test` |
-| Lint | `make lint` |
-| Benchmark | `make bench` (Milestone 5) |
-| Tear down | `make down` |
+| Run the demo | `make run` |
+| Test | `make test`, or one class with `make test T=ClassName` |
+| Lint | `make lint` (format check, Error Prone, secret scan) |
+| Fix formatting | `make format` |
+| Benchmark | None yet (Milestone 5) |
+| Tear down | `make down` (deletes local database data) |
 
 ## Architecture
-Planned layout. Update it as each part becomes real.
-
 | Part | Location | Role |
 |---|---|---|
 | Ledger backend | `backend/` | Java 25, Spring Boot 4.2, explicit SQL through `JdbcClient` |
+| Money operations | `.../ledger/service/` | `Ledger` is the only code that locks balances and posts entries; `IdempotentExecutor` wraps every money operation |
+| Entries and amounts | `.../ledger/domain/` | Plain Java, no Spring or SQL |
+| Reconciliation | `.../ledger/reconciliation/` | Recalculates balances from postings; reports, never corrects |
+| Critical tests | `backend/src/test/.../critical/` | The six tests in `docs/ACCEPTANCE.md` |
 | Database schema | `backend/src/main/resources/db/migration/` | Flyway migrations; constraints and triggers that enforce the ledger rules |
 | Local services | `compose.yaml` | PostgreSQL 18 now; Keycloak in Milestone 2, Kafka in Milestone 4 |
-| iOS app | `ios/` | SwiftUI wallet, from Milestone 3 |
+| iOS app | `ios/` (not created yet) | SwiftUI wallet, from Milestone 3 |
 | Decisions, evidence | `docs/adr/`, `docs/results/`, `docs/ACCEPTANCE.md` | Why, proof, and requirement-to-test map |
 
 How money moves, all in one database transaction:
@@ -63,11 +65,12 @@ How money moves, all in one database transaction:
 - **Milestones:** one at a time. Update this file at the end of each.
 
 ## Decisions
-Agreed 2026-12-29. Each becomes an ADR in `docs/adr/` during Milestone 1.
-- Persistence is explicit SQL through Spring `JdbcClient`, not JPA/Hibernate.
-- A reversal the recipient can no longer cover is rejected and moves nothing.
-- A transfer under fraud review holds the sender's funds until it is approved or declined.
-- The GitHub repository is public.
+- [1. Explicit SQL through JdbcClient](docs/adr/0001-explicit-sql-with-jdbcclient.md)
+- [2. Double-entry model with a stored balance](docs/adr/0002-double-entry-model.md)
+- [3. Row locks in one order](docs/adr/0003-row-locks-in-one-order.md)
+- [4. Idempotency key commits with the money](docs/adr/0004-idempotency-in-the-money-transaction.md)
+- [5. Reversals never overdraw](docs/adr/0005-reversals-never-overdraw.md)
+- [6. Hold funds during review](docs/adr/0006-hold-funds-during-review.md)
 
 ## Measured results
 Nothing measured yet.

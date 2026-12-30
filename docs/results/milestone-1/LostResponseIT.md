@@ -5,7 +5,7 @@ Critical test 16: the real COMMIT runs, then the application gets SQLSTATE 08006
 The failure is injected by a `DataSource` wrapper around the application's own pool. The network is not actually cut; process death is test 17's job.
 
 - Date: 2026-12-29
-- Commit tested: `112f6dee10a7629d0b90a9041bcc1ea26bb15fde`
+- Commit tested: `3343e00f5e5173553dfb34fdaa3d10b52733d384`
 - Command: `make test T=LostResponseIT`
 
 ## Passing

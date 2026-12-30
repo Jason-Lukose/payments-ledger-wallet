@@ -2,12 +2,12 @@
 
 Critical test 14: 1,000 random transfers among 20 accounts on 16 threads, with opposite-direction pairs queued side by side. A second method checks that balance rows are locked in account-id order.
 
-Seed: 20261229 by default. `MAVEN_ARGS=-Dledger.test.seed=42 make test T=RandomTransfersIT` was also run at `bd77e2b` (before the lock-order method was added); it printed `RandomTransfersIT seed: 42`, completed 857, refused 143, and passed. The seed fixes the requests, not the thread interleaving, so the completed and refused counts vary between runs.
+Seed: 20261229 by default. `MAVEN_ARGS=-Dledger.test.seed=42 make test T=RandomTransfersIT` was also run at `6db5032` (before the lock-order method was added); it printed `RandomTransfersIT seed: 42`, completed 857, refused 143, and passed. The seed fixes the requests, not the thread interleaving, so the completed and refused counts vary between runs.
 
 Deadlock retries are off in this class (`ledger.retry.max-attempts=1`).
 
 - Date: 2026-12-29
-- Commit tested: `112f6dee10a7629d0b90a9041bcc1ea26bb15fde`
+- Commit tested: `3343e00f5e5173553dfb34fdaa3d10b52733d384`
 - Command: `make test T=RandomTransfersIT`
 
 ## Passing

@@ -3,7 +3,7 @@
 Critical test 15: two transfers of 60 and 70 from a balance of 100, with different keys, over 50 rounds on fresh accounts. Each round holds the sender's balance row until both requests are blocked, so every round is a real race.
 
 - Date: 2026-12-29
-- Commit tested: `112f6dee10a7629d0b90a9041bcc1ea26bb15fde`
+- Commit tested: `3343e00f5e5173553dfb34fdaa3d10b52733d384`
 - Command: `make test T=OverdraftRaceIT`
 
 ## Passing

@@ -5,7 +5,7 @@ Critical test 13: 100 simultaneous requests with one idempotency key. An outside
 The default pool was kept (10 connections, 30s to get one, 5s lock timeout). All 100 requests were answered in under 1s in each run, so no request came near a timeout. A timeout would fail the test.
 
 - Date: 2026-12-29
-- Commit tested: `112f6dee10a7629d0b90a9041bcc1ea26bb15fde`
+- Commit tested: `3343e00f5e5173553dfb34fdaa3d10b52733d384`
 - Command: `make test T=SameKeyConcurrencyIT`
 
 ## Passing
