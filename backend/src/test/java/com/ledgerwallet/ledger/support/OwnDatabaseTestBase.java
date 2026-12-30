@@ -36,13 +36,17 @@ public abstract class OwnDatabaseTestBase {
     registry.add("spring.flyway.password", () -> OWNER_PASSWORD);
   }
 
+  /** To the current class's database. */
+  protected static Connection superuserConnection() throws SQLException {
+    return DriverManager.getConnection(
+        databaseUrl, PostgresTestBase.SUPERUSER, PostgresTestBase.SUPERUSER_PASSWORD);
+  }
+
   private static String createDatabase() {
     String name = "test_" + UUID.randomUUID().toString().replace("-", "");
-    try (Connection owner =
-            DriverManager.getConnection(
-                PostgresTestBase.POSTGRES.getJdbcUrl(), "ledger_owner", OWNER_PASSWORD);
-        Statement statement = owner.createStatement()) {
-      statement.execute("CREATE DATABASE " + name);
+    try (Connection superuser = PostgresTestBase.superuserConnection();
+        Statement statement = superuser.createStatement()) {
+      statement.execute("CREATE DATABASE " + name + " OWNER ledger_owner");
     } catch (SQLException e) {
       throw new IllegalStateException("could not create a test database", e);
     }

@@ -12,13 +12,13 @@ public final class OverdueHolds {
   private OverdueHolds() {}
 
   /**
-   * Moves the hold 30 days into the past. {@code owner} must be the schema owner's connection, and
-   * its triggers stay off afterwards, so use it for nothing else.
+   * Moves the hold 30 days into the past. Only a superuser can switch off the triggers that forbid
+   * this. They stay off on this connection, so use it for nothing else.
    */
-  public static void backdate(Connection owner, UUID hold) throws SQLException {
-    try (Statement triggersOff = owner.createStatement();
+  public static void backdate(Connection superuser, UUID hold) throws SQLException {
+    try (Statement triggersOff = superuser.createStatement();
         PreparedStatement backdate =
-            owner.prepareStatement(
+            superuser.prepareStatement(
                 "UPDATE holds SET created_at = created_at - interval '30 days',"
                     + " expires_at = expires_at - interval '30 days' WHERE id = ?")) {
       triggersOff.execute("SET session_replication_role = replica");

@@ -330,9 +330,10 @@ class CrashRecoveryIT extends OwnDatabaseTestBase {
   }
 
   private static List<Backend> backends(Scenario scenario) throws SQLException {
-    try (Connection owner = ownerConnection()) {
+    // Other roles are not shown what a connection is running.
+    try (Connection superuser = superuserConnection()) {
       return query(
-          owner,
+          superuser,
           "SELECT state, query, wait_event FROM pg_stat_activity WHERE application_name = ?",
           row -> new Backend(row.getString(1), row.getString(2), row.getString(3)),
           scenario.applicationName());
