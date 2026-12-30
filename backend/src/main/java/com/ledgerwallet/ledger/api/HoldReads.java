@@ -1,9 +1,12 @@
 package com.ledgerwallet.ledger.api;
 
+import com.ledgerwallet.ledger.api.HoldWithHistory.HoldEvent;
 import com.ledgerwallet.ledger.domain.HoldStatus;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -32,14 +35,13 @@ class HoldReads {
       "CASE WHEN status = 'ACTIVE' AND expires_at <= statement_timestamp()"
           + " THEN 'EXPIRED' ELSE status END";
 
-  /** Follow with the holds to read, and then {@link #SIDES}. */
+  /** Follow with FROM, the holds to read, and then {@link #SIDES}. */
   private static final String DETAILS =
       """
       SELECT h.id, h.amount_minor, h.captured_minor, h.currency, h.created_at, h.expires_at,
              %s AS shown_status,
              payer.owner_id = :caller AS paying,
              other.username, other.display_name
-        FROM
       """
           .formatted(STATUS);
 
@@ -56,7 +58,7 @@ class HoldReads {
   // hold money for themselves, so no hold is in both.
   static final String PAGE =
       DETAILS
-          + "(("
+          + "FROM (("
           + newest("payer_account_id")
           + ") UNION ALL ("
           + newest("payee_account_id")
@@ -88,16 +90,49 @@ class HoldReads {
   }
 
   /** Empty both when it does not exist and when the caller is on neither side. */
-  Optional<HoldDetails> hold(UUID callerId, UUID holdId) {
+  Optional<HoldWithHistory> hold(UUID callerId, UUID holdId) {
     return jdbc.sql(
             DETAILS
-                + "holds "
+                + """
+                , h.finished_at,
+                (SELECT e.created_at FROM journal_entries e
+                  WHERE e.reverses_entry_id = h.capture_entry_id) AS reversed_at
+                FROM holds
+                """
                 + SIDES
                 + "WHERE h.id = :hold AND :caller IN (payer.owner_id, payee.owner_id)")
         .param("hold", holdId)
         .param("caller", callerId)
-        .query((row, n) -> details(row))
+        .query((row, n) -> {
+          HoldDetails hold = details(row);
+          return HoldWithHistory.of(hold, history(hold, row));
+        })
         .optional();
+  }
+
+  private static List<HoldEvent> history(HoldDetails hold, ResultSet row) throws SQLException {
+    List<HoldEvent> events = new ArrayList<>();
+    events.add(new HoldEvent(HoldEvent.Type.CREATED, hold.amountMinor(), hold.createdAt()));
+    switch (hold.status()) {
+      case ACTIVE -> {}
+      case CAPTURED -> {
+        events.add(
+            new HoldEvent(HoldEvent.Type.CAPTURED, hold.capturedMinor(), time(row, "finished_at")));
+        if (row.getObject("reversed_at") != null) {
+          events.add(
+              new HoldEvent(
+                  HoldEvent.Type.REVERSED, hold.capturedMinor(), time(row, "reversed_at")));
+        }
+      }
+      case RELEASED ->
+          events.add(
+              new HoldEvent(HoldEvent.Type.RELEASED, hold.amountMinor(), time(row, "finished_at")));
+      // The deadline, and not finished_at. That is when the job got to it, and is still missing
+      // before then.
+      case EXPIRED ->
+          events.add(new HoldEvent(HoldEvent.Type.EXPIRED, hold.amountMinor(), hold.expiresAt()));
+    }
+    return events;
   }
 
   /**
@@ -135,7 +170,11 @@ class HoldReads {
         row.getLong("amount_minor"),
         row.getObject("captured_minor", Long.class),
         row.getString("currency"),
-        row.getObject("created_at", OffsetDateTime.class).toInstant(),
-        row.getObject("expires_at", OffsetDateTime.class).toInstant());
+        time(row, "created_at"),
+        time(row, "expires_at"));
+  }
+
+  private static Instant time(ResultSet row, String column) throws SQLException {
+    return row.getObject(column, OffsetDateTime.class).toInstant();
   }
 }

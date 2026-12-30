@@ -149,7 +149,7 @@ class HoldController {
   @Operation(summary = "Read a hold that you pay or receive")
   @ApiResponse(
       responseCode = "200",
-      content = @Content(schema = @Schema(implementation = HoldDetails.class)))
+      content = @Content(schema = @Schema(implementation = HoldWithHistory.class)))
   @Refusals({ErrorCode.PROFILE_REQUIRED, ErrorCode.NOT_FOUND})
   @GetMapping("/v1/holds/{id}")
   ResponseEntity<?> getHold(@AuthenticationPrincipal Caller caller, @PathVariable UUID id) {
