@@ -10,4 +10,10 @@ public record ReleaseHoldCommand(UUID callerId, String idempotencyKey, UUID hold
       throw new IllegalArgumentException("a release needs a caller, a key and a hold");
     }
   }
+
+  /** Without the idempotency key, which must not be logged. */
+  @Override
+  public String toString() {
+    return "ReleaseHoldCommand[callerId=" + callerId + "]";
+  }
 }

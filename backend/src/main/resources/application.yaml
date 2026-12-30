@@ -26,6 +26,12 @@ spring:
           # Only what Keycloak signs with. "none" and shared-secret algorithms can never match.
           jws-algorithms: RS256
           audiences: ledger-api
+  mvc:
+    formcontent:
+      filter:
+        # No endpoint takes a form. This filter would read one before the token is checked, and an
+        # unreadable one would be logged as our failure, together with what it contained.
+        enabled: false
   web:
     resources:
       # There are no files to serve.
@@ -34,6 +40,34 @@ server:
   # Plain HTTP, so reachable from this machine only.
   address: 127.0.0.1
   port: ${LEDGER_API_PORT:58081}
+logging:
+  # The rule for every log line: ids of rows, result codes and counts are allowed. An id is random
+  # and means nothing without the database, and it is what an operator needs to find the row. Never
+  # allowed: tokens, idempotency keys, passwords, usernames, display names, amounts, and anything
+  # else a client sent. The one exception is an amount in PostgreSQL's own message about a broken
+  # ledger rule. That is a bug in this program, and someone has to investigate it.
+  #
+  # Our records that hold a key, a name or a request body leave it out of toString. The levels below
+  # are for libraries that print requests as they arrive. They are set one by one because
+  # LOGGING_LEVEL_ROOT=debug, or a DEBUG or TRACE variable left in the environment, would otherwise
+  # turn those lines on. Someone who raises exactly these levels does see headers with tokens in
+  # them, so only do that with synthetic data.
+  level:
+    # Tomcat logs a request that is not valid HTTP at INFO, with the header or path it rejected.
+    org.apache: warn
+    org.apache.catalina: warn
+    org.apache.tomcat: warn
+    # Prints every value sent to the database, at TRACE.
+    org.postgresql: info
+    # Bodies, query strings and SQL parameters, at DEBUG or TRACE.
+    org.springframework: info
+    org.springframework.http: info
+    org.springframework.jdbc.core: info
+    org.springframework.web: info
+    # A path that does not exist, at WARN. A mistyped lookup has a username in it.
+    org.springframework.web.servlet.PageNotFound: error
+    # The path of every request, even if someone sets the rest of Spring Security to DEBUG.
+    org.springframework.security.web.FilterChainProxy: info
 springdoc:
   api-docs:
     # The document is committed as openapi.json. The running service doesn't need to describe itself.

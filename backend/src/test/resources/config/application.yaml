@@ -3,3 +3,14 @@ ledger:
   hold-expiry:
     # Tests decide themselves when overdue holds expire.
     enabled: false
+---
+# Tests send requests much faster than a person. Those about the limits turn this profile on, and so
+# get the limits that production has.
+spring:
+  config:
+    activate:
+      on-profile: "!production-rate-limits"
+ledger:
+  rate-limit:
+    money-burst: 1000000
+    lookup-burst: 1000000

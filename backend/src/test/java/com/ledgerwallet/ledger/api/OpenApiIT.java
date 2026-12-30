@@ -75,6 +75,14 @@ class OpenApiIT extends ApiTestBase {
   }
 
   @Test
+  void everyRateLimitedRequestSaysSo() {
+    assertThat(
+            JsonPath.<List<Object>>read(
+                document(), "$.paths.*.*.responses.429.headers.Retry-After.schema"))
+        .hasSize(8); // every POST, and the username lookup
+  }
+
+  @Test
   void everyAmountIsA64BitInteger() {
     List<Map<String, Object>> schemas = JsonPath.read(document(), "$.components.schemas.*");
 

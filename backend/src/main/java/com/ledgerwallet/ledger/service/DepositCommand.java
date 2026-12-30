@@ -12,4 +12,10 @@ public record DepositCommand(UUID callerId, String idempotencyKey, UUID accountI
           "a deposit needs a caller, a key, an account and an amount");
     }
   }
+
+  /** Without the idempotency key and the amount, which must not be logged. */
+  @Override
+  public String toString() {
+    return "DepositCommand[callerId=" + callerId + "]";
+  }
 }

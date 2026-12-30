@@ -15,4 +15,10 @@ record Person(String username, String displayName) {
     String username = row.getString("username");
     return username == null ? null : new Person(username, row.getString("display_name"));
   }
+
+  /** Names must not be logged. */
+  @Override
+  public String toString() {
+    return "Person[hidden]";
+  }
 }

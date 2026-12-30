@@ -36,7 +36,13 @@ class DepositController {
 
   record DepositRequest(
       @NotNull @Positive @Max(MAX_DEPOSIT) Long amountMinor,
-      @NotNull @Pattern(regexp = AmountRequest.CURRENCY) String currency) {}
+      @NotNull @Pattern(regexp = AmountRequest.CURRENCY) String currency) {
+    /** What a client sent must not be logged. */
+    @Override
+    public String toString() {
+      return "DepositRequest[hidden]";
+    }
+  }
 
   record DepositReceipt(long amountMinor, String currency) {}
 
