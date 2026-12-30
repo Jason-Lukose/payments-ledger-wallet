@@ -9,6 +9,7 @@ import com.ledgerwallet.ledger.support.ApiTestBase;
 import com.ledgerwallet.ledger.support.TestEndpoints;
 import com.ledgerwallet.ledger.support.TestIssuer;
 import java.io.IOException;
+import java.net.InetAddress;
 import java.net.Socket;
 import java.net.http.HttpRequest;
 import java.net.http.HttpRequest.BodyPublishers;
@@ -98,7 +99,7 @@ class ErrorFormatIT extends ApiTestBase {
   @Test
   void aRequestThatIsNotValidHttp(CapturedOutput log) throws IOException {
     String response;
-    try (Socket socket = new Socket("127.0.0.1", port)) {
+    try (Socket socket = new Socket(InetAddress.getLoopbackAddress(), port)) {
       socket
           .getOutputStream()
           .write("GET /a|b HTTP/1.1\r\nHost: test\r\nConnection: close\r\n\r\n".getBytes(UTF_8));
