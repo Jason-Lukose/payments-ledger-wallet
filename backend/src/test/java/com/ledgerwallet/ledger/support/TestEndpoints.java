@@ -5,6 +5,7 @@ import com.ledgerwallet.ledger.service.MoneyResult;
 import com.ledgerwallet.ledger.service.ServiceFailures;
 import com.ledgerwallet.ledger.web.ApiProblem;
 import com.ledgerwallet.ledger.web.MoneyErrors;
+import io.swagger.v3.oas.annotations.Hidden;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
@@ -25,6 +26,7 @@ import org.springframework.web.bind.annotation.RestController;
 /** Endpoints that exist only in tests. {@code @TestComponent} keeps them out of other contexts. */
 @TestComponent
 @RestController
+@Hidden // from the OpenAPI document
 public class TestEndpoints {
 
   /** Put in every unexpected failure, so that a test can look for it in the response. */

@@ -34,3 +34,13 @@ server:
   # Plain HTTP, so reachable from this machine only.
   address: 127.0.0.1
   port: ${LEDGER_API_PORT:58081}
+springdoc:
+  api-docs:
+    # The document is committed as openapi.json. The running service doesn't need to describe itself.
+    enabled: false
+  paths-to-match: /v1/**
+  default-produces-media-type: application/json
+  auto-tag-classes: false
+  # Sorted, so that the file is the same on every machine.
+  writer-with-order-by-keys: true
+  writer-with-default-pretty-printer: true
