@@ -204,8 +204,7 @@ class ReconciliationIT extends PostgresTestBase {
     "TRANSFER, 3, 2, 30, USD", // sender
     "TRANSFER, 1, 3, 30, USD", // recipient
     "TRANSFER, 2, 1, 30, USD", // direction
-    "TRANSFER, 1, 2, 30, EUR", // currency
-    "DEPOSIT, 1, 2, 30, USD" // entry type
+    "TRANSFER, 1, 2, 30, EUR" // currency
   })
   void aTransferRowThatDisagreesWithItsPostingsIsReported(
       String type, int from, int to, long amount, String currency) throws SQLException {
@@ -221,6 +220,55 @@ class ReconciliationIT extends PostgresTestBase {
 
     assertThat(service.reconcile().ruleViolations())
         .containsExactly(new RuleViolation(Rule.TRANSFER_MISMATCHES_POSTINGS, BAD));
+  }
+
+  @Test
+  void aDepositTakenFromACustomerIsReported() throws SQLException {
+    execute(
+        owner,
+        entry(BAD, "DEPOSIT", null),
+        posting(BAD, ALICE, "DEBIT", 30),
+        posting(BAD, BOB, "CREDIT", 30));
+
+    assertThat(service.reconcile().ruleViolations())
+        .containsExactly(new RuleViolation(Rule.DEPOSIT_NOT_FROM_FUNDING, BAD));
+  }
+
+  @Test
+  void aTransferRowOnADepositEntryIsReported() throws SQLException {
+    execute(
+        owner,
+        entry(BAD, "DEPOSIT", null),
+        posting(BAD, ALICE, "DEBIT", 30),
+        posting(BAD, BOB, "CREDIT", 30),
+        transfer(BAD, ALICE, BOB, 30));
+
+    assertThat(service.reconcile().ruleViolations())
+        .contains(new RuleViolation(Rule.TRANSFER_MISMATCHES_POSTINGS, BAD));
+  }
+
+  @Test
+  void aCompletedResultWithNoEntryIsReported() throws SQLException {
+    execute(owner, storedResult(BAD));
+
+    assertThat(service.reconcile().ruleViolations())
+        .containsExactly(new RuleViolation(Rule.RESULT_WITHOUT_ENTRY, BAD));
+  }
+
+  @Test
+  void entriesWithoutExactlyOneStoredResultAreReported() throws SQLException {
+    execute(
+        owner,
+        entryWithoutResult(BAD, "TRANSFER", null),
+        posting(BAD, ALICE, "DEBIT", 30),
+        posting(BAD, BOB, "CREDIT", 30),
+        transfer(BAD, ALICE, BOB, 30));
+    execute(owner, storedResult(TRANSFER)); // a second key that claims the same entry
+
+    assertThat(service.reconcile().ruleViolations())
+        .containsExactly(
+            new RuleViolation(Rule.ENTRY_WITHOUT_ONE_RESULT, TRANSFER),
+            new RuleViolation(Rule.ENTRY_WITHOUT_ONE_RESULT, BAD));
   }
 
   @Test
@@ -288,8 +336,9 @@ class ReconciliationIT extends PostgresTestBase {
     Runnable commitATransfer =
         () -> {
           try {
+            // As the owner, because the runtime role cannot insert a key with its result in one go.
             execute(
-                app,
+                owner,
                 entry(BAD, "TRANSFER", null),
                 posting(BAD, ALICE, "DEBIT", 25),
                 posting(BAD, BOB, "CREDIT", 25),
@@ -390,7 +439,21 @@ class ReconciliationIT extends PostgresTestBase {
         .formatted(delta, account);
   }
 
+  /** An entry and the stored result that belongs to it, as one statement. */
   private static String entry(UUID entry, String type, UUID reverses) {
+    return "WITH stored AS (%s) %s"
+        .formatted(storedResult(entry), entryWithoutResult(entry, type, reverses));
+  }
+
+  private static String storedResult(UUID entry) {
+    return ("INSERT INTO idempotency_keys"
+            + " (caller_id, idempotency_key, operation, request_hash, result)"
+            + " VALUES (uuidv7(), 'test', 'TEST', sha256('test'),"
+            + " jsonb_build_object('entryId', '%s'))")
+        .formatted(entry);
+  }
+
+  private static String entryWithoutResult(UUID entry, String type, UUID reverses) {
     return "INSERT INTO journal_entries (id, type, currency, reverses_entry_id)"
         + " VALUES ('%s', '%s', 'USD', %s)"
             .formatted(entry, type, reverses == null ? "NULL" : "'" + reverses + "'");

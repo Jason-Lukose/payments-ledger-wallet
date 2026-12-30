@@ -26,8 +26,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  * only reads. Nothing is ever corrected automatically, because a difference means a bug or
  * tampering that a person has to look into.
  *
- * <p>"Job" here means a method to call. Nothing schedules it yet; {@code make run} (PLAN.md task
- * 19) will call it.
+ * <p>"Job" here means a method to call. Nothing schedules it yet; {@code make run} calls it at the
+ * end of the demo.
  */
 @Service
 public class ReconciliationService {
@@ -148,6 +148,45 @@ public class ReconciliationService {
        ORDER BY r.id
       """;
 
+  private static final String DEPOSIT_NOT_FROM_FUNDING =
+      """
+      SELECT e.id
+        FROM journal_entries e
+       WHERE e.type = 'DEPOSIT'
+         AND ((SELECT count(*) FROM postings p WHERE p.entry_id = e.id) <> 2
+              OR NOT EXISTS (
+                   SELECT 1 FROM postings p JOIN accounts a ON a.id = p.account_id
+                    WHERE p.entry_id = e.id AND p.direction = 'DEBIT'
+                      AND a.code = 'TEST_FUNDING')
+              OR NOT EXISTS (
+                   SELECT 1 FROM postings p JOIN accounts a ON a.id = p.account_id
+                    WHERE p.entry_id = e.id AND p.direction = 'CREDIT'
+                      AND a.kind = 'CUSTOMER'))
+       ORDER BY e.id
+      """;
+
+  // A stored result without a code means "completed".
+  private static final String RESULT_WITHOUT_ENTRY =
+      """
+      SELECT CAST(k.result ->> 'entryId' AS uuid) AS entry_id
+        FROM idempotency_keys k
+       WHERE k.result ->> 'code' IS NULL
+         AND NOT EXISTS (
+               SELECT 1 FROM journal_entries e
+                WHERE e.id = CAST(k.result ->> 'entryId' AS uuid))
+       ORDER BY entry_id
+      """;
+
+  private static final String ENTRY_WITHOUT_ONE_RESULT =
+      """
+      SELECT e.id
+        FROM journal_entries e
+        LEFT JOIN idempotency_keys k ON CAST(k.result ->> 'entryId' AS uuid) = e.id
+       GROUP BY e.id
+      HAVING count(k.caller_id) <> 1
+       ORDER BY e.id
+      """;
+
   private final JdbcClient jdbc;
   private final TransactionTemplate snapshot;
 
@@ -229,6 +268,9 @@ public class ReconciliationService {
           case TRANSFER_ENTRY_WITHOUT_TRANSFER -> TRANSFER_ENTRY_WITHOUT_TRANSFER;
           case REVERSAL_NOT_MIRROR -> REVERSAL_NOT_MIRROR;
           case REVERSAL_OF_REVERSAL -> REVERSAL_OF_REVERSAL;
+          case DEPOSIT_NOT_FROM_FUNDING -> DEPOSIT_NOT_FROM_FUNDING;
+          case RESULT_WITHOUT_ENTRY -> RESULT_WITHOUT_ENTRY;
+          case ENTRY_WITHOUT_ONE_RESULT -> ENTRY_WITHOUT_ONE_RESULT;
         };
     return jdbc.sql(sql)
         .query((row, n) -> new RuleViolation(rule, row.getObject(1, UUID.class)))

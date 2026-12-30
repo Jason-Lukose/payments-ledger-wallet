@@ -54,6 +54,12 @@ public record ReconciliationReport(
     TRANSFER_MISMATCHES_POSTINGS,
     TRANSFER_ENTRY_WITHOUT_TRANSFER,
     REVERSAL_NOT_MIRROR,
-    REVERSAL_OF_REVERSAL
+    REVERSAL_OF_REVERSAL,
+    /** A deposit that is not exactly one TEST_FUNDING debit and one customer credit. */
+    DEPOSIT_NOT_FROM_FUNDING,
+    /** A stored result says money moved, but names an entry that does not exist. */
+    RESULT_WITHOUT_ENTRY,
+    /** An entry that no stored result, or more than one, says it completed. */
+    ENTRY_WITHOUT_ONE_RESULT
   }
 }

@@ -25,6 +25,7 @@ The rules are enforced in Java for clear errors and in PostgreSQL as a backstop:
 
 ## Downside accepted
 PostgreSQL doesn't tie the stored balance to the postings, so a bug could make them differ.
-Reconciliation recalculates every balance and reports differences. It never corrects them, because a
+Reconciliation recalculates every balance, checks each entry's shape and that exactly one stored
+result claims it, and reports differences. It never corrects them, because a
 difference means a bug someone must look into. The triggers add work to every entry; the cost will be
 measured in Milestone 5.
