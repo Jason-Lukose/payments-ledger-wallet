@@ -6,8 +6,7 @@ This project answers "once", every time. It is a test-money payments system in t
 backend that records every movement of money with double-entry accounting, and a SwiftUI iPhone
 wallet. **Test money only:** no real cards, bank accounts, or payment processors.
 
-**Status:** the ledger core works and is tested. It has no HTTP API or iOS app yet; those are
-Milestones 2 and 3.
+**Status:** the ledger and its HTTP API work and are tested. The iPhone app is next (Milestone 3).
 
 ## See it work
 
@@ -62,6 +61,23 @@ If a port is already in use, `make run` says which setting in `.env` to change.
 | `make lint` | Formatting, static analysis, and a secret scan |
 | `make down` | Removes PostgreSQL and Keycloak, and deletes their data. Stop the API first |
 
+## What the API does
+
+| You can | Who may |
+|---|---|
+| See a balance (available, held and posted) and activity | The owner |
+| Deposit test money, or send money to a username | The owner |
+| Reserve money for someone, for up to 7 days | The payer |
+| Take or release reserved money | The person it is for |
+| Refund a transfer, in full or in part | The person who received it |
+| Reverse an entry made by mistake | An operator, unless it involves their own account |
+
+Every request that moves money needs an `Idempotency-Key` header. Errors have a stable code, such as
+`INSUFFICIENT_FUNDS`. All endpoints and codes are in [backend/openapi.json](backend/openapi.json).
+
+People sign in through Keycloak (OAuth 2.0 with PKCE). Someone else's account or payment answers `404`,
+the same as one that doesn't exist.
+
 ## How a payment works
 
 Every step is in one database transaction, so a crash leaves all of it or none of it.
@@ -89,14 +105,21 @@ The reasons behind the design, and what each choice costs, are in [docs/adr](doc
 
 Six tests cover the ways payment systems usually lose money: duplicate requests, races, overdrafts,
 lost responses, crashes, and unusual sequences. Each was also run with its protection removed, to
-show that it can fail. The raw output is in [docs/results/milestone-1](docs/results/milestone-1), and
-[docs/ACCEPTANCE.md](docs/ACCEPTANCE.md) maps each requirement to its test.
+show that it can fail. The raw output is in [docs/results](docs/results), and
+[docs/ACCEPTANCE.md](docs/ACCEPTANCE.md) maps each requirement to its test. The API also had a
+separate [security review](docs/results/milestone-2/security-review.md).
 
 Speed has not been measured yet.
 
 ## Known limitations
 
-- No HTTP API, sign-in, or permission checks on reversals yet. Nothing exposes the ledger.
+- Plain HTTP, reachable from this machine only. The demo passwords are public in this repository.
+  Both must change before another device connects.
+- After sign-out, an access token works until it expires, for up to 5 minutes.
+- Five wrong passwords lock a user out for a minute or more, so anyone who knows a username can do that.
+- Rate limits are kept in memory, so they reset at a restart and suit a single server.
+- Captured reservations can't be refunded, and fees aren't returned with a transfer.
+- Display names are fixed at the first sign-in.
 - Every deposit locks the one funding account, so deposits run one at a time.
 - Idempotency keys are kept forever, so that table only grows.
 - The crash test kills the application, not PostgreSQL.
