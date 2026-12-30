@@ -84,6 +84,8 @@ public struct TransferDetails: Codable, Hashable, Sendable {
   public let feeMinor: Int64?
   public let refundedMinor: Int64
   public let reversed: Bool
+  /// Oldest first, starting with `sent`.
+  public let history: [HistoryEvent]
 
   public var amount: Money { Money(minorUnits: amountMinor, currency: currency) }
   public var refunded: Money { Money(minorUnits: refundedMinor, currency: currency) }
@@ -102,8 +104,34 @@ public struct HoldDetails: Codable, Hashable, Sendable {
   public let currency: String
   public let counterparty: Person?
   public let createdAt: Date
+  public let expiresAt: Date
+  /// Oldest first, starting with `created`.
+  public let history: [HistoryEvent]
 
   public var amount: Money { Money(minorUnits: amountMinor, currency: currency) }
+}
+
+/// Something that happened to a transfer or a hold. Its currency is that of the whole.
+public struct HistoryEvent: Codable, Hashable, Sendable {
+  public enum Kind: String, Codable, CaseIterable, Sendable {
+    case sent = "SENT"
+    case refunded = "REFUNDED"
+    case reversed = "REVERSED"
+    case created = "CREATED"
+    case captured = "CAPTURED"
+    case released = "RELEASED"
+    case expired = "EXPIRED"
+    /// Added to the API after this version of the app.
+    case other = ""
+
+    public init(from decoder: any Decoder) throws {
+      self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .other
+    }
+  }
+
+  public let type: Kind
+  public let amountMinor: Int64
+  public let createdAt: Date
 }
 
 public struct TransferReceipt: Codable, Hashable, Sendable {

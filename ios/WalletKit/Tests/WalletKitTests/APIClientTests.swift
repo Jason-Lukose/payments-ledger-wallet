@@ -136,9 +136,12 @@ struct APIClientTests {
     #expect(Int((date.timeIntervalSince(whole) * 1000).rounded(.down)) == milliseconds)
   }
 
-  @Test func anActivityTypeFromTheFuture() throws {
+  @Test func typesFromTheFuture() throws {
     let types = try WalletAPI.decoder.decode(
       [ActivityType].self, from: Data(#"["DEPOSIT", "CASHBACK"]"#.utf8))
     #expect(types == [.deposit, .other])
+    let events = try WalletAPI.decoder.decode(
+      [HistoryEvent.Kind].self, from: Data(#"["SENT", "DISPUTED"]"#.utf8))
+    #expect(events == [.sent, .other])
   }
 }

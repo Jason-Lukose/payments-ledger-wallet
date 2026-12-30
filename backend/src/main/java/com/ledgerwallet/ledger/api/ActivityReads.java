@@ -57,9 +57,8 @@ class ActivityReads {
   static final String PAGE = QUERY.formatted("");
 
   // Inside the page, so that the limit counts only what matches. The type is looked up for one
-  // posting at a time, while walking back through this account's. With a join, PostgreSQL read
-  // every
-  // entry in the ledger when the type was rare. This way a rare type costs at most a walk through
+  // posting at a time, while walking back through this account's. With a join, PostgreSQL read all
+  // entries in the ledger when the type was rare. This way a rare type costs at most a walk through
   // all of this one account's postings.
   static final String FILTERED_PAGE =
       QUERY.formatted(

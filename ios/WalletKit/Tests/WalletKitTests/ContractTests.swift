@@ -42,7 +42,9 @@ struct ContractTests {
     try check(ActivityPage.self, "Activity")
     try check(ActivityItem.self, "ActivityItem")
     try check(TransferDetails.self, "TransferDetails")
-    try check(HoldDetails.self, "HoldDetails")
+    try check(HoldDetails.self, "HoldWithHistory")
+    try check(HistoryEvent.self, "TransferEvent")
+    try check(HistoryEvent.self, "HoldEvent")
     try check(TransferReceipt.self, "TransferReceipt")
     try check(DepositReceipt.self, "DepositReceipt")
   }
@@ -78,6 +80,7 @@ struct ContractTests {
       for (name, value) in Mirror(reflecting: answer).children {
         #expect(!isNil(value), "\(schema).\(name ?? "?") is never filled")
         #expect((value as? ActivityType) != .other, "\(schema) has an unknown activity type")
+        #expect((value as? HistoryEvent.Kind) != .other, "\(schema) has an unknown event")
       }
     }
   }
