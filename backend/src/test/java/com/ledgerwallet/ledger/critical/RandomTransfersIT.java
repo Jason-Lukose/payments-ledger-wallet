@@ -133,24 +133,24 @@ class RandomTransfersIT extends OwnDatabaseTestBase {
 
   /**
    * The random storm cannot tell whether rows are locked in id order: without ORDER BY, PostgreSQL
-   * tends to lock them in the order they lie on disk, which is also the same for both directions
-   * until updates move them. So make the two orders disagree and see which row is taken first.
+   * tends to return them in the order they were inserted, which is the same for both directions and
+   * usually the id order too. So make them disagree and see which row is taken first.
    */
   @Test
-  void balancesAreLockedInIdOrderNotInDiskOrRequestOrder() throws Exception {
+  void balancesAreLockedInIdOrderNotInInsertionOrRequestOrder() throws Exception {
     long entriesBefore = reconciliation.reconcile().entriesChecked();
     UUID owner = UUID.randomUUID();
-    UUID one = accounts.openAccount(owner, "USD");
-    UUID two = accounts.openAccount(owner, "USD");
-    List<UUID> byId = inOrderOf("account_id", one, two);
-    UUID low = byId.get(0);
-    UUID high = byId.get(1);
-    // An update writes a new row version further on, so this leaves the lower id last on disk.
-    for (UUID account : List.of(high, low)) {
+    UUID low = newId();
+    UUID high = newId();
+    insertAccount(high, owner);
+    insertAccount(low, owner);
+    assertThat(inOrderOf("account_id", low, high)).containsExactly(low, high);
+    // Updates that stay on the page keep this order for index lookups.
+    assertThat(inOrderOf("ctid", low, high)).containsExactly(high, low);
+    for (UUID account : List.of(low, high)) {
       DepositCommand funding = new DepositCommand(owner, key(), account, usd(100));
       assertThat(transfers.deposit(funding)).isInstanceOf(Completed.class);
     }
-    assertThat(inOrderOf("ctid", one, two)).containsExactly(high, low);
     // Requested high first, too.
     TransferCommand command = new TransferCommand(owner, key(), high, low, usd(10));
 
@@ -174,6 +174,23 @@ class RandomTransfersIT extends OwnDatabaseTestBase {
     ReconciliationReport report = reconciliation.reconcile();
     assertThat(report.isClean()).as(report.toString()).isTrue();
     assertThat(report.entriesChecked()).isEqualTo(entriesBefore + 3);
+  }
+
+  private UUID newId() {
+    return jdbc.sql("SELECT uuidv7()").query(UUID.class).single(); // each one sorts after the last
+  }
+
+  /** As {@link AccountService#openAccount}, but with a chosen id. */
+  private void insertAccount(UUID id, UUID owner) {
+    jdbc.sql(
+            "INSERT INTO accounts (id, owner_id, kind, currency)"
+                + " VALUES (:id, :owner, 'CUSTOMER', 'USD')")
+        .param("id", id)
+        .param("owner", owner)
+        .update();
+    jdbc.sql("INSERT INTO account_balances (account_id, currency) VALUES (:id, 'USD')")
+        .param("id", id)
+        .update();
   }
 
   private List<UUID> inOrderOf(String column, UUID one, UUID two) {
