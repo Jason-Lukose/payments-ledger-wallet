@@ -17,6 +17,9 @@
 
   <properties>
     <java.version>25</java.version>
+    <spotless.version>3.12.0</spotless.version>
+    <google-java-format.version>2.0.0</google-java-format.version>
+    <error-prone.version>2.54.0</error-prone.version>
   </properties>
 
   <dependencies>
@@ -53,6 +56,60 @@
   <build>
     <finalName>ledger-backend</finalName>
     <plugins>
+      <!-- Formatting of main and test code: `make format` rewrites, `make lint` only checks. -->
+      <plugin>
+        <groupId>com.diffplug.spotless</groupId>
+        <artifactId>spotless-maven-plugin</artifactId>
+        <version>${spotless.version}</version>
+        <configuration>
+          <java>
+            <googleJavaFormat>
+              <version>${google-java-format.version}</version>
+              <style>GOOGLE</style>
+            </googleJavaFormat>
+          </java>
+        </configuration>
+      </plugin>
+      <!--
+        Error Prone runs inside every compile, main and test. Its ERROR checks fail the build and its
+        warnings only print. The checks raised to ERROR below are warnings by default, but each one
+        can silently give a wrong amount or decision in money code:
+          NarrowingCompoundAssignment  `int += long` truncates without a cast
+          IntLongMath, NarrowCalculation  arithmetic overflows or rounds before it is widened
+          LongDoubleConversion, LongFloatConversion  minor units lose precision
+          BigDecimalLiteralDouble, BigDecimalEquals  binary fractions; equality that depends on scale
+          EqualsIncompatibleType  comparing unrelated types is always false
+          MissingCasesInEnumSwitch  a new status or entry type goes unhandled
+        The javac module flags it needs are in .mvn/jvm.config.
+      -->
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-compiler-plugin</artifactId>
+        <configuration>
+          <compilerArgs>
+            <arg>-XDcompilePolicy=simple</arg>
+            <arg>--should-stop=ifError=FLOW</arg>
+            <arg>-XDaddTypeAnnotationsToSymbol=true</arg>
+            <arg>-Xplugin:ErrorProne
+              -Xep:NarrowingCompoundAssignment:ERROR
+              -Xep:IntLongMath:ERROR
+              -Xep:NarrowCalculation:ERROR
+              -Xep:LongDoubleConversion:ERROR
+              -Xep:LongFloatConversion:ERROR
+              -Xep:BigDecimalLiteralDouble:ERROR
+              -Xep:BigDecimalEquals:ERROR
+              -Xep:EqualsIncompatibleType:ERROR
+              -Xep:MissingCasesInEnumSwitch:ERROR</arg>
+          </compilerArgs>
+          <annotationProcessorPaths>
+            <path>
+              <groupId>com.google.errorprone</groupId>
+              <artifactId>error_prone_core</artifactId>
+              <version>${error-prone.version}</version>
+            </path>
+          </annotationProcessorPaths>
+        </configuration>
+      </plugin>
       <plugin>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-maven-plugin</artifactId>
