@@ -1,6 +1,7 @@
 package com.ledgerwallet.ledger.critical;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.ledgerwallet.ledger.domain.Money;
 import com.ledgerwallet.ledger.reconciliation.ReconciliationReport;
@@ -14,6 +15,10 @@ import com.ledgerwallet.ledger.service.MoneyResult.Rejected;
 import com.ledgerwallet.ledger.service.TransferCommand;
 import com.ledgerwallet.ledger.service.TransferService;
 import com.ledgerwallet.ledger.support.OwnDatabaseTestBase;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.PreparedStatement;
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -58,6 +63,7 @@ class RandomTransfersIT extends OwnDatabaseTestBase {
     long seed = Long.getLong("ledger.test.seed", DEFAULT_SEED);
     System.out.println("RandomTransfersIT seed: " + seed);
     Random random = new Random(seed);
+    long entriesBefore = reconciliation.reconcile().entriesChecked();
 
     List<UUID> ids = new ArrayList<>();
     Map<UUID, UUID> owners = new HashMap<>();
@@ -113,12 +119,82 @@ class RandomTransfersIT extends OwnDatabaseTestBase {
         .isEqualTo(ACCOUNTS * OPENING);
     assertThat(actual.values()).allSatisfy(balance -> assertThat(balance).isNotNegative());
     assertThat(actual).isEqualTo(expected);
-    assertThat(jdbc.sql("SELECT id FROM transfers").query(UUID.class).list())
+    assertThat(
+            jdbc.sql("SELECT id FROM transfers WHERE from_account_id IN (:ids)")
+                .param("ids", ids)
+                .query(UUID.class)
+                .list())
         .containsExactlyInAnyOrderElementsOf(completed);
 
     ReconciliationReport report = reconciliation.reconcile();
     assertThat(report.isClean()).as(report.toString()).isTrue();
-    assertThat(report.entriesChecked()).isEqualTo(ACCOUNTS + completed.size());
+    assertThat(report.entriesChecked()).isEqualTo(entriesBefore + ACCOUNTS + completed.size());
+  }
+
+  /**
+   * The random storm cannot tell whether rows are locked in id order: without ORDER BY, PostgreSQL
+   * tends to lock them in the order they lie on disk, which is also the same for both directions
+   * until updates move them. So make the two orders disagree and see which row is taken first.
+   */
+  @Test
+  void balancesAreLockedInIdOrderNotInDiskOrRequestOrder() throws Exception {
+    long entriesBefore = reconciliation.reconcile().entriesChecked();
+    UUID owner = UUID.randomUUID();
+    UUID one = accounts.openAccount(owner, "USD");
+    UUID two = accounts.openAccount(owner, "USD");
+    List<UUID> byId = inOrderOf("account_id", one, two);
+    UUID low = byId.get(0);
+    UUID high = byId.get(1);
+    // An update writes a new row version further on, so this leaves the lower id last on disk.
+    for (UUID account : List.of(high, low)) {
+      DepositCommand funding = new DepositCommand(owner, key(), account, usd(100));
+      assertThat(transfers.deposit(funding)).isInstanceOf(Completed.class);
+    }
+    assertThat(inOrderOf("ctid", one, two)).containsExactly(high, low);
+    // Requested high first, too.
+    TransferCommand command = new TransferCommand(owner, key(), high, low, usd(10));
+
+    List<MoneyResult> results;
+    try (ConcurrentRunner.RowLock gate =
+        new ConcurrentRunner.RowLock(databaseUrl, OWNER_PASSWORD, high)) {
+      results =
+          ConcurrentRunner.runTogether(
+              1,
+              List.of(() -> transfers.transfer(command)),
+              () -> {
+                gate.awaitBlocked(1);
+                // Waiting for the higher id, the transfer must already hold the lower one.
+                assertThatThrownBy(() -> lockWithoutWaiting(low))
+                    .hasStackTraceContaining("could not obtain lock");
+                gate.release();
+              });
+    }
+
+    assertThat(results).singleElement().isInstanceOf(Completed.class);
+    ReconciliationReport report = reconciliation.reconcile();
+    assertThat(report.isClean()).as(report.toString()).isTrue();
+    assertThat(report.entriesChecked()).isEqualTo(entriesBefore + 3);
+  }
+
+  private List<UUID> inOrderOf(String column, UUID one, UUID two) {
+    return jdbc.sql(
+            "SELECT account_id FROM account_balances WHERE account_id IN (:one, :two) ORDER BY "
+                + column)
+        .param("one", one)
+        .param("two", two)
+        .query(UUID.class)
+        .list();
+  }
+
+  private void lockWithoutWaiting(UUID account) throws SQLException {
+    try (Connection owner =
+            DriverManager.getConnection(databaseUrl, "ledger_owner", OWNER_PASSWORD);
+        PreparedStatement lock =
+            owner.prepareStatement(
+                "SELECT 1 FROM account_balances WHERE account_id = ? FOR UPDATE NOWAIT")) {
+      lock.setObject(1, account);
+      lock.execute();
+    }
   }
 
   private static TransferCommand command(
