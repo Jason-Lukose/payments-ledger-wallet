@@ -57,8 +57,7 @@ logging:
     org.apache: warn
     org.apache.catalina: warn
     org.apache.tomcat: warn
-    # Both print values at TRACE: what is validated, and what is sent to the database.
-    org.hibernate.validator: info
+    # Prints every value sent to the database, at TRACE.
     org.postgresql: info
     # Bodies, query strings and SQL parameters, at DEBUG or TRACE.
     org.springframework: info

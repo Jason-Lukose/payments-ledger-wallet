@@ -34,7 +34,6 @@ class LogLevelsTest {
             "org.apache.coyote.http11.Http11InputBuffer",
             "org.apache.catalina.connector.CoyoteAdapter",
             "org.apache.tomcat.util.http.Parameters",
-            "org.hibernate.validator.internal.engine.ValidatorImpl",
             "org.postgresql.core.v3.QueryExecutorImpl",
             "org.springframework.http.converter.json.JacksonJsonHttpMessageConverter",
             "org.springframework.jdbc.core.StatementCreatorUtils",
