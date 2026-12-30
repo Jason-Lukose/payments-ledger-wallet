@@ -168,6 +168,8 @@ class ErrorFormatIT extends ApiTestBase {
     "bad-sql, 500, INTERNAL_ERROR",
     "conflict, 503, SERVICE_UNAVAILABLE",
     "deadlock, 503, SERVICE_UNAVAILABLE",
+    "broken-ledger-rule, 500, INTERNAL_ERROR",
+    "hold-just-expired, 503, SERVICE_UNAVAILABLE",
     "connection-lost, 503, SERVICE_UNAVAILABLE",
     "shutdown, 503, SERVICE_UNAVAILABLE",
     "no-connection, 503, SERVICE_UNAVAILABLE",

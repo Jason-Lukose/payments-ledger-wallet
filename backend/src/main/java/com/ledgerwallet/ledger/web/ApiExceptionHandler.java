@@ -11,6 +11,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.jdbc.UncategorizedSQLException;
 import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.transaction.TransactionSystemException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -65,6 +66,16 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
   })
   ResponseEntity<ApiProblem> databaseUnavailable(Exception ex) {
     return logged(ErrorCode.SERVICE_UNAVAILABLE.problem(), ex).response();
+  }
+
+  /**
+   * A hold's deadline passed while it was being captured, so everything rolled back. The same
+   * request sent again is told that the hold expired.
+   */
+  @ExceptionHandler
+  ResponseEntity<ApiProblem> refusedByDatabaseRule(UncategorizedSQLException ex) {
+    boolean holdJustExpired = "LG007".equals(ex.getSQLException().getSQLState());
+    return holdJustExpired ? databaseUnavailable(ex) : unexpected(ex);
   }
 
   @ExceptionHandler

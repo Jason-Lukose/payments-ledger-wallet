@@ -13,6 +13,9 @@ public final class MoneyErrors {
     return switch (code) {
       case ACCOUNT_NOT_FOUND -> missing(code, "There is no such account, or it is not yours.");
       case ENTRY_NOT_FOUND -> missing(code, "There is no such entry.");
+      case HOLD_NOT_FOUND -> missing(code, "There is no such hold, or it is not yours to finish.");
+      case TRANSFER_NOT_FOUND ->
+          missing(code, "There is no such transfer, or it was not sent to you.");
       case INSUFFICIENT_FUNDS -> refused(code, "There is not enough money in the account.");
       case CURRENCY_MISMATCH -> refused(code, "The account uses a different currency.");
       case UNSUPPORTED_CURRENCY -> refused(code, "This currency is not supported.");
@@ -22,6 +25,13 @@ public final class MoneyErrors {
       case ENTRY_NOT_REVERSIBLE -> refused(code, "This entry cannot be reversed.");
       case REVERSAL_INSUFFICIENT_FUNDS ->
           refused(code, "An account that must give money back no longer has enough.");
+      case HOLD_NOT_ACTIVE -> refused(code, "This hold was already captured or released.");
+      case HOLD_EXPIRED -> refused(code, "This hold has expired.");
+      case CAPTURE_EXCEEDS_HOLD -> refused(code, "This is more than the amount held.");
+      case REFUND_EXCEEDS_TRANSFER ->
+          refused(code, "With earlier refunds, this is more than the transfer.");
+      case ALREADY_REFUNDED ->
+          refused(code, "This transfer was refunded, so it cannot be reversed.");
       case IDEMPOTENCY_KEY_REUSED ->
           refused(code, "This idempotency key was already used for a different request.");
     };

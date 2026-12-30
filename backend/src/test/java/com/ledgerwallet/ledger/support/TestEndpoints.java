@@ -74,6 +74,8 @@ public class TestEndpoints {
       case "in-progress" -> throw ServiceFailures.requestInProgress();
       case "conflict" -> raise("40001");
       case "deadlock" -> raise("40P01");
+      case "hold-just-expired" -> raise("LG007");
+      case "broken-ledger-rule" -> raise("LG001");
       case "connection-lost" -> raise("08006");
       case "shutdown" -> raise("57P01");
       case "no-connection" -> JdbcClient.create(unreachable()).sql("SELECT 1").query().listOfRows();
