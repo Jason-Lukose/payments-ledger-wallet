@@ -1799,7 +1799,7 @@
             "format" : "uuid"
           }
         },
-        "required" : [ "amountMinor", "currency", "feeMinor", "transferId" ]
+        "required" : [ "amountMinor", "counterparty", "currency", "feeMinor", "transferId" ]
       }
     },
     "securitySchemes" : {

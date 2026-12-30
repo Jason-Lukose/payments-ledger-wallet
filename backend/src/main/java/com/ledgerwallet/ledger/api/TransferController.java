@@ -34,13 +34,8 @@ import org.springframework.web.bind.annotation.RestController;
 class TransferController {
 
   /** {@code feeMinor} was paid on top of the amount. */
-  @JsonInclude(JsonInclude.Include.NON_NULL)
   record TransferReceipt(
-      UUID transferId,
-      @Nullable Person counterparty,
-      long amountMinor,
-      long feeMinor,
-      String currency) {}
+      UUID transferId, Person counterparty, long amountMinor, long feeMinor, String currency) {}
 
   /** The original transfer, its sender, and how much this refund gave back. */
   @JsonInclude(JsonInclude.Include.NON_NULL)
