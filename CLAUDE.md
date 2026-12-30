@@ -9,7 +9,7 @@ always right, and suspicious transfers are stopped before money moves.
 Milestone: 1 (Ledger core), complete on 2026-12-29. Evidence: `docs/results/milestone-1/acceptance.md`.
 Done: schema and database rules, deposit, transfer, reversal, idempotency, conflict retries,
 reconciliation, the six critical tests, `make run` demo, CI.
-Next: Milestone 2 (Secure API), after approval. It must restrict reversals to an operator role.
+Next: Milestone 2 (Secure API), after approval of `docs/plans/milestone-2.md`. It must restrict reversals to an operator role.
 Known issues: see "Known limitations" in `README.md`.
 
 ## Commands
