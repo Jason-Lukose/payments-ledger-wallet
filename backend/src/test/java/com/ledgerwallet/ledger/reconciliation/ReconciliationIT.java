@@ -1,12 +1,15 @@
 package com.ledgerwallet.ledger.reconciliation;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.ledgerwallet.ledger.reconciliation.ReconciliationReport.BalanceDifference;
 import com.ledgerwallet.ledger.reconciliation.ReconciliationReport.CurrencyDifference;
 import com.ledgerwallet.ledger.reconciliation.ReconciliationReport.RuleViolation;
 import com.ledgerwallet.ledger.reconciliation.ReconciliationReport.UnbalancedEntry;
 import com.ledgerwallet.ledger.support.PostgresTestBase;
+import com.zaxxer.hikari.HikariConfig;
+import com.zaxxer.hikari.HikariDataSource;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
 import java.math.BigInteger;
@@ -17,6 +20,11 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 import javax.sql.DataSource;
 import org.flywaydb.core.Flyway;
@@ -53,7 +61,7 @@ class ReconciliationIT extends PostgresTestBase {
   @Autowired ReconciliationService applicationService;
 
   private DataSource superuser;
-  private DataSource app;
+  private DriverManagerDataSource app;
   private ReconciliationService service;
   private UUID funding;
   private UUID feeIncome;
@@ -119,6 +127,33 @@ class ReconciliationIT extends PostgresTestBase {
   void theApplicationProvidesTheService() {
     // The shared database holds other tests' raw rows, so only that it runs is checked here.
     assertThat(applicationService.reconcile().accountsChecked()).isPositive();
+  }
+
+  /** A request gives up on the database after a while. Reading a large ledger may take longer. */
+  @Test
+  void aSlowRunIsNotCutOffByTheLimitForRequests() throws Exception {
+    HikariConfig settings = new HikariConfig();
+    settings.setJdbcUrl(app.getUrl() + "?socketTimeout=1");
+    settings.setUsername(app.getUsername());
+    settings.setPassword(app.getPassword());
+    settings.setMaximumPoolSize(1);
+    try (HikariDataSource pool = new HikariDataSource(settings);
+        ExecutorService thread = Executors.newSingleThreadExecutor();
+        Connection blocker = superuser.getConnection();
+        Statement lock = blocker.createStatement()) {
+      blocker.setAutoCommit(false);
+      lock.execute("LOCK TABLE postings"); // the run cannot read it until this ends
+
+      Future<ReconciliationReport> run =
+          thread.submit(() -> new ReconciliationService(pool).reconcile());
+      assertThatThrownBy(() -> run.get(2, TimeUnit.SECONDS)).isInstanceOf(TimeoutException.class);
+      blocker.rollback();
+
+      assertThat(run.get(30, TimeUnit.SECONDS).isClean()).isTrue();
+      try (Connection next = pool.getConnection()) {
+        assertThat(next.getNetworkTimeout()).as("the limit for the next user").isEqualTo(1_000);
+      }
+    }
   }
 
   @Test
@@ -794,7 +829,7 @@ class ReconciliationIT extends PostgresTestBase {
     };
   }
 
-  private static DataSource dataSource(String database, String user, String password) {
+  private static DriverManagerDataSource dataSource(String database, String user, String password) {
     String url =
         "jdbc:postgresql://"
             + POSTGRES.getHost()
