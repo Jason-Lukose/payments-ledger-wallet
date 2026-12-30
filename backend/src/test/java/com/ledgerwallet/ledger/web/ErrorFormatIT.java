@@ -1,5 +1,6 @@
 package com.ledgerwallet.ledger.web;
 
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.jayway.jsonpath.JsonPath;
@@ -7,6 +8,8 @@ import com.ledgerwallet.ledger.service.MoneyResult;
 import com.ledgerwallet.ledger.support.ApiTestBase;
 import com.ledgerwallet.ledger.support.TestEndpoints;
 import com.ledgerwallet.ledger.support.TestIssuer;
+import java.io.IOException;
+import java.net.Socket;
 import java.net.http.HttpRequest;
 import java.net.http.HttpRequest.BodyPublishers;
 import java.net.http.HttpResponse;
@@ -89,6 +92,24 @@ class ErrorFormatIT extends ApiTestBase {
       })
   void aSuspiciousPath(String path) {
     assertProblem(get(path, token), 400, "MALFORMED_REQUEST");
+  }
+
+  // Sent by hand, because Java's HTTP client refuses to send a path like this.
+  @Test
+  void aRequestThatIsNotValidHttp(CapturedOutput log) throws IOException {
+    String response;
+    try (Socket socket = new Socket("127.0.0.1", port)) {
+      socket
+          .getOutputStream()
+          .write("GET /a|b HTTP/1.1\r\nHost: test\r\nConnection: close\r\n\r\n".getBytes(UTF_8));
+      response = new String(socket.getInputStream().readAllBytes(), UTF_8);
+    }
+
+    assertThat(response)
+        .startsWith("HTTP/1.1 400")
+        .contains("Content-Type: application/problem+json", "\"code\":\"MALFORMED_REQUEST\"")
+        .doesNotContain("errorId", "Exception");
+    assertThat(log.getOut()).doesNotContain("Request failed with");
   }
 
   @Test

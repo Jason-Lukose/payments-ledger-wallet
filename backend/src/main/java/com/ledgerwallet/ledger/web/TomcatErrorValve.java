@@ -27,7 +27,9 @@ public class TomcatErrorValve extends ErrorReportValve {
       return;
     }
     ApiProblem problem = ErrorCode.forStatus(status).problem();
-    if (failure != null) {
+    // A malformed request also arrives with an exception. Logging those would let anyone fill the
+    // log, with text of their choice.
+    if (failure != null && problem.status() >= 500) {
       problem = ApiExceptionHandler.logged(problem, failure);
     }
     try {
