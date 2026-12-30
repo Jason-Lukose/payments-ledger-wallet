@@ -66,14 +66,14 @@ public class ReversalService {
     JournalEntry original = new JournalEntry(type, amount.currency(), postings, null);
     JournalEntry reversal = JournalEntry.reversalOf(entryId, original);
     // Only customer accounts (those with an owner) must stay at zero or above.
-    boolean short_ =
+    boolean someoneIsShort =
         reversal.netByAccount().entrySet().stream()
             .anyMatch(change -> {
               LockedAccount account = accounts.get(change.getKey());
               return account.ownerId() != null
                   && account.balance().plus(change.getValue()).isNegative();
             });
-    if (short_) {
+    if (someoneIsShort) {
       return new Rejected(Code.REVERSAL_INSUFFICIENT_FUNDS);
     }
 
