@@ -25,8 +25,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  * only reads. Nothing is ever corrected automatically, because a difference means a bug or
  * tampering that a person has to look into.
  *
- * <p>"Job" here means a method to call. Nothing schedules it yet; {@code make run} calls it at the
- * end of the demo.
+ * <p>"Job" here means a method to call. Nothing schedules it yet; the tests call it after moving
+ * money.
  */
 @Service
 public class ReconciliationService {

@@ -17,25 +17,50 @@ You need Java 25 and Docker, running.
 make run
 ```
 
-This starts PostgreSQL, creates the schema, and plays a short story: a payment, the same payment
-arriving a second time, and a reversal. Amounts are in cents.
+This starts PostgreSQL, Keycloak (which handles sign-in) and the API, and keeps running. When it
+says `Started LedgerApplication`, open a second terminal:
+
+```bash
+make demo
+```
+
+Three demo users sign in and send real HTTP requests to the API. Every step is checked, and the demo
+stops with an error if one is wrong. Amounts are in cents; the columns show the change since the start.
 
 ```
-Alice deposits 10000             Alice  10000   Bob      0
-Alice sends Bob 2500             Alice   7500   Bob   2500
-The same request arrives again   Alice   7500   Bob   2500
-    first result:  entry 01a2c45b-be47-774c-9c28-d81d21cd98d9
-    second result: entry 01a2c45b-be47-774c-9c28-d81d21cd98d9 (the original, no money moved)
-The transfer is reversed         Alice  10000   Bob      0
-Reconciliation: 3 accounts and 3 entries checked, 0 differences.
+                                                        Alice     held      Bob
+Alice, Bob and Olivia sign in through Keycloak             +0        0       +0
+Alice deposits 10000                                   +10000        0       +0
+Alice sends Bob 2500                                    +7500        0    +2500
+The same request arrives again, with the same key       +7500        0    +2500
+    Both answers name transfer 01a2c813-cb0b-7295-977c-9c95fff944cf.
+Alice reserves 3000 for Bob                             +7500     3000    +2500
+Bob takes 2000 of it, and the rest is released          +5500        0    +4500
+Bob refunds 500 of the transfer                         +6000        0    +4000
+
+Alice reads her activity, newest first:
+    REFUND     +500
+    CAPTURE   -2000
+    TRANSFER  -2500
+    DEPOSIT  +10000
+
+Bob asks for Alice's account:       404, the same as for one that doesn't exist
+Alice tries to reverse the capture: 403, only an operator may
+
+Neither attempt moved money                             +6000        0    +4000
+Olivia, an operator, reverses the capture               +8000        0    +2000
 ```
+
+If a port is already in use, `make run` says which setting in `.env` to change.
 
 | Command | What it does |
 |---|---|
+| `make run` | Starts everything. Ctrl-C stops the API; PostgreSQL and Keycloak keep running |
+| `make demo` | Plays the story above. Works any number of times |
 | `make test` | Every test. Integration tests use real PostgreSQL in Docker |
 | `make test T=CrashRecoveryIT` | One test class |
 | `make lint` | Formatting, static analysis, and a secret scan |
-| `make down` | Stops PostgreSQL and deletes its data |
+| `make down` | Removes PostgreSQL and Keycloak, and deletes their data. Stop the API first |
 
 ## How a payment works
 
