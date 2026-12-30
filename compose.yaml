@@ -20,5 +20,39 @@ services:
       timeout: 3s
       retries: 30
 
+  # Local development only: development mode, plain HTTP, and demo users with known passwords.
+  # The defaults let an .env written before Keycloak was added keep working.
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.4
+    command: ["start-dev", "--import-realm"]
+    environment:
+      # An import skips a realm that already exists. In-memory storage means every start reads
+      # the realm file again, so the file is always what is running.
+      KC_DB: dev-mem
+      # Fixes the token issuer, which otherwise follows whatever host name each caller used.
+      KC_HOSTNAME: http://localhost:${KEYCLOAK_PORT:-58080}
+      KC_HEALTH_ENABLED: "true"
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-local-admin-only}
+      DEMO_ALICE_PASSWORD: ${DEMO_ALICE_PASSWORD:-local-alice-only}
+      DEMO_BOB_PASSWORD: ${DEMO_BOB_PASSWORD:-local-bob-only}
+      DEMO_OLIVIA_PASSWORD: ${DEMO_OLIVIA_PASSWORD:-local-olivia-only}
+    ports:
+      - "127.0.0.1:${KEYCLOAK_PORT:-58080}:8080"
+    volumes:
+      - ./backend/keycloak:/opt/keycloak/data/import:ro
+    # The Java heap is sized as a share of this. Without a limit it is a share of all Docker memory.
+    mem_limit: 1g
+    healthcheck:
+      # The image has no curl. Health is served on the management port, which isn't published.
+      test:
+        - CMD
+        - bash
+        - -c
+        - "{ printf 'HEAD /health/ready HTTP/1.0\\r\\n\\r\\n' >&0; grep -q 'HTTP/1.0 200'; } 0<>/dev/tcp/localhost/9000"
+      interval: 3s
+      timeout: 3s
+      retries: 40
+
 volumes:
   postgres-data:
