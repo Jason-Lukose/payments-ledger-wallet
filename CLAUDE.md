@@ -25,6 +25,7 @@ Known issues: see "Known limitations" in `README.md`.
 | Lint | `make lint` (format check, Error Prone, secret scan) |
 | Fix formatting | `make format` |
 | Test, lint, format the iOS app | `make ios-test`, `make ios-lint`, `make ios-format` (Xcode 27.3) |
+| Test real sign-in in the app | `make ios-e2e`, needs Docker; starts and removes a backend of its own |
 | Fast tests of the app's logic | `cd ios/WalletKit && swift test`, seconds, without a simulator |
 | Benchmark | None yet (Milestone 5) |
 | Tear down | `make down` (deletes local database data; stop the API first) |
