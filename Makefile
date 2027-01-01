@@ -19,7 +19,7 @@ endif
 MVN := cd backend && ./mvnw -B -ntp
 
 .DEFAULT_GOAL := help
-.PHONY: help doctor setup build run demo test lint lint-java secrets format down ios-test ios-lint ios-format
+.PHONY: help doctor setup build run demo test lint lint-java secrets format down ios-test ios-e2e ios-lint ios-format
 
 help: ## List commands
 	@grep -hE '^[a-z-]+:.*## ' Makefile | awk -F':.*## ' '{printf "  make %-10s %s\n", $$1, $$2}'
@@ -88,6 +88,9 @@ SWIFT_FILES := LedgerWallet LedgerWalletTests LedgerWalletUITests WalletKit/Pack
 
 ios-test: ## Test the iOS app in a simulator
 	@bash scripts/ios-test.sh
+
+ios-e2e: ## Test real sign-in in a simulator, against a backend of its own
+	@bash scripts/ios-e2e.sh
 
 ios-lint: ## Check Swift formatting, and that no amount is a Double
 	cd ios && swift format lint --strict --recursive --configuration .swift-format $(SWIFT_FILES)
