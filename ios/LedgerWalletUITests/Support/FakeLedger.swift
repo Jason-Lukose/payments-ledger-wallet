@@ -111,14 +111,20 @@ final class FakeLedger: Sendable {
 
   private func activity(_ request: HTTPRequest, _ state: State) -> HTTPAnswer {
     let types = request.query.filter { $0.name == "type" }.compactMap(\.value)
-    func number(_ name: String) -> Int? {
-      request.query.first { $0.name == name }?.value.flatMap(Int.init)
+    func value(_ name: String) -> String? { request.query.first { $0.name == name }?.value }
+    // Like the real one, the cursor is the last entry that was read. So it stays right when new
+    // entries arrive, and with any filter.
+    var older = state.entries[...]
+    if let cursor = value("cursor") {
+      guard let last = older.firstIndex(where: { $0.id.uuidString == cursor }) else {
+        return .problem(400, "VALIDATION_FAILED")
+      }
+      older = older[(last + 1)...]
     }
-    let matching = state.entries.filter { types.isEmpty || types.contains($0.type) }
-    let start = number("cursor") ?? 0
-    let page = matching.dropFirst(start).prefix(number("limit") ?? 30)
-    let end = start + page.count
-    let next = end < matching.count ? #", "nextCursor": "\#(end)""# : ""
+    let matching = older.filter { types.isEmpty || types.contains($0.type) }
+    let page = matching.prefix(value("limit").flatMap(Int.init) ?? 30)
+    let next =
+      page.count < matching.count ? #", "nextCursor": "\#(page.last?.id.uuidString ?? "")""# : ""
     let items = page.map { entry in
       var fields = [
         #""entryId": "\#(entry.id)""#, #""type": "\#(entry.type)""#,

@@ -1,11 +1,12 @@
 import Foundation
 
-/// What one signed-in person has on this phone: their payments and their account. `SignInModel`
+/// What one signed-in person has on this phone: their payments, account and activity. `SignInModel`
 /// makes one at each sign-in and closes it when that sign-in ends.
 @MainActor
 public final class Wallet {
   public let payments: Payments
   public let account: Account
+  public let activity: ActivityList
 
   /// `api` must use the sign-in of the person that `profile` describes.
   init(
@@ -16,6 +17,7 @@ public final class Wallet {
       owner: profile.accountId, api: api, storage: store, limit: limit, approver: limit.approver,
       connectivity: connectivity, timing: timing)
     account = Account(owner: profile.accountId, api: api, store: store)
+    activity = ActivityList(owner: profile.accountId, api: api, account: account)
   }
 
   /// Shows what was saved, and continues an unfinished payment. Also for when the app comes to the
@@ -30,6 +32,7 @@ public final class Wallet {
 
   /// An unfinished payment stays on the phone, for its owner's next sign-in.
   func close() async {
+    activity.close()
     await payments.stop()
     // If this fails, `SignInModel` deletes it at the next start.
     try? await account.deleteCache()

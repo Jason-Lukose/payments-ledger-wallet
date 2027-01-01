@@ -1,0 +1,172 @@
+import Foundation
+import Testing
+import XCUIAutomation
+
+@MainActor
+@Suite(.serialized)
+struct ActivityScreenTests {
+
+  /// Each has an amount of its own, from $1.00 on, so that a test can find it.
+  private func transfers(_ count: Int) -> [FakeLedger.Entry] {
+    (0..<count).map {
+      FakeLedger.Entry(
+        type: "TRANSFER", amountMinor: -(100 + $0), counterparty: "bob", minutesAgo: $0)
+    }
+  }
+
+  /// A row is one sentence for VoiceOver. This finds it by a part of that.
+  private func row(_ text: String, in app: XCUIApplication) -> XCUIElement {
+    app.buttons.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+  }
+
+  /// Signed in, with Home loaded and so the first page saved.
+  private func start(_ change: (inout FakeLedger.State) -> Void) async throws -> ScreenTest {
+    let test = try await ScreenTest(FakeLedger(change))
+    try #require(await test.app.staticTexts["$250.00"].appears())
+    return test
+  }
+
+  private func openActivity(_ app: XCUIApplication) {
+    app.tabBars.buttons["Activity"].tap()
+  }
+
+  private func choose(_ filter: String, in app: XCUIApplication) async throws {
+    app.navigationBars.buttons["Filter"].tap()
+    let choice = app.buttons[filter]
+    try #require(await choice.appears())
+    choice.tap()
+  }
+
+  private func scroll(to element: XCUIElement, in app: XCUIApplication) async -> Bool {
+    for _ in 0..<25 {
+      if element.exists && element.isHittable { return true }
+      app.swipeUp(velocity: .fast)
+    }
+    return await element.appears(within: .seconds(5))
+  }
+
+  @Test func scrollsPastOnePageWhileMoneyArrives() async throws {
+    let test = try await start { $0.entries = transfers(70) }
+    openActivity(test.app)
+    try #require(await row("Sent, Bob Example, -$1.00", in: test.app).appears())
+
+    test.server.with {
+      $0.entries.insert(.init(type: "DEPOSIT", amountMinor: 99_00), at: 0)
+    }
+    #expect(await scroll(to: row("-$1.69", in: test.app), in: test.app))
+    // One for Home, and three pages of 30 here.
+    let pages = test.server.with { $0.requests.filter { $0.hasSuffix("/activity") }.count }
+    #expect(pages == 4)
+  }
+
+  @Test func pullingDownShowsWhatIsNew() async throws {
+    let test = try await start { $0.entries = transfers(3) }
+    openActivity(test.app)
+    let first = row("-$1.00", in: test.app)
+    try #require(await first.appears())
+    test.server.with { $0.entries.insert(.init(type: "DEPOSIT", amountMinor: 99_00), at: 0) }
+
+    let top = first.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    top.press(forDuration: 0.1, thenDragTo: top.withOffset(CGVector(dx: 0, dy: 400)))
+    #expect(await row("Test money added, +$99.00", in: test.app).appears())
+    #expect(first.exists)
+  }
+
+  @Test func filtersByType() async throws {
+    let test = try await start {
+      $0.entries = transfers(40) + [.init(type: "FEE", amountMinor: -25, minutesAgo: 90)]
+    }
+    openActivity(test.app)
+    let sent = row("-$1.00", in: test.app)
+    try #require(await sent.appears())
+
+    // It is on the second page, so the server must have looked for it.
+    try await choose("Fees", in: test.app)
+    #expect(await row("Fee, -$0.25", in: test.app).appears())
+    #expect(!sent.exists)
+
+    try await choose("Refunds and reversals", in: test.app)
+    #expect(await test.app.staticTexts["Nothing found"].appears())
+
+    try await choose("All activity", in: test.app)
+    #expect(await sent.appears())
+  }
+
+  @Test func opensADetailWithItsHistory() async throws {
+    let id = UUID()
+    let test = try await start {
+      $0.entries = [
+        .init(type: "TRANSFER", amountMinor: -20_00, counterparty: "bob", transferID: id)
+      ]
+      $0.details[id] = """
+        {"transferId": "\(id)", "direction": "SENT", "amountMinor": 2000, "currency": "USD",
+         "counterparty": {"username": "bob", "displayName": "Bob Example"}, "feeMinor": 25,
+         "createdAt": "\(FakeLedger.time(minutesAgo: 60))", "refundedMinor": 750,
+         "reversed": false, "history": [
+          {"type": "SENT", "amountMinor": 2000, "createdAt": "\(FakeLedger.time(minutesAgo: 60))"},
+          {"type": "REFUNDED", "amountMinor": 500,
+           "createdAt": "\(FakeLedger.time(minutesAgo: 30))"},
+          {"type": "REFUNDED", "amountMinor": 250,
+           "createdAt": "\(FakeLedger.time(minutesAgo: 10))"}]}
+        """
+    }
+    let app = test.app
+    openActivity(app)
+    let sent = row("-$20.00", in: app)
+    try #require(await sent.appears())
+
+    test.server.with { $0.isDown = true }
+    sent.tap()
+    try #require(await app.buttons["Try again"].appears())
+    test.server.with { $0.isDown = false }
+    app.buttons["Try again"].tap()
+
+    let refunds = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Refunded,'"))
+    #expect(await refunds.firstMatch.appears())
+    #expect(refunds.count == 2)
+    for fact in ["Fee, $0.25", "Refunded in total, $7.50"] {
+      #expect(app.staticTexts[fact].exists, "\(fact) is missing")
+    }
+  }
+
+  @Test func anErrorFurtherDownKeepsTheListAndCanBeRetried() async throws {
+    let test = try await start { $0.entries = transfers(40) }
+    openActivity(test.app)
+    try #require(await row("-$1.00", in: test.app).appears())
+    test.server.with { $0.isDown = true }
+
+    let retry = test.app.buttons["Try again"]
+    #expect(await scroll(to: retry, in: test.app))
+    #expect(row("-$1.29", in: test.app).exists)
+    test.server.with { $0.isDown = false }
+    retry.tap()
+    #expect(await scroll(to: row("-$1.39", in: test.app), in: test.app))
+  }
+
+  @Test func offlineShowsTheSavedActivityAndItsTime() async throws {
+    let test = try await start {
+      $0.entries = transfers(40) + [.init(type: "FEE", amountMinor: -25, minutesAgo: 90)]
+    }
+    test.server.with { $0.isDown = true }
+    let app = test.app
+    openActivity(app)
+    #expect(await row("-$1.00", in: app).appears())
+    let note = app.staticTexts["Can't connect. Check your internet connection."]
+    #expect(await note.appears())
+    let time = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Last updated'"))
+    #expect(time.firstMatch.exists)
+
+    // No fee was saved. That doesn't mean that there is none.
+    try await choose("Fees", in: app)
+    #expect(await app.staticTexts["Can't show your activity"].appears())
+    test.server.with { $0.isDown = false }
+    app.buttons["Try again"].tap()
+    #expect(await row("-$0.25", in: app).appears())
+  }
+
+  @Test func anEmptyAccountSaysSo() async throws {
+    let test = try await start { _ in }
+    openActivity(test.app)
+    #expect(await test.app.staticTexts["No activity yet"].appears())
+  }
+}
