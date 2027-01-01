@@ -12,6 +12,7 @@ private let bob = User(username: "bob")
 struct WalletTests {
   let time = FakeTime()
   let keycloak = FakeKeycloak()
+  let network = FakeConnectivity()
   let server: FakeServer
   let tokens = InMemoryTokenStore()
   let folder = Phone.newFolder()
@@ -34,7 +35,7 @@ struct WalletTests {
       server: SignInServer(issuer: local, transport: backend, now: now), apiURL: local,
       transport: backend, browser: FakeBrowser(), store: tokens, walletStore: store,
       limit: ApprovalLimit(defaults: .inMemory(), approver: FakeApprover()),
-      connectivity: FakeConnectivity(), defaults: defaults, now: now)
+      connectivity: network, defaults: defaults, now: now)
     model.retryTiming = time.timing()
     await model.start()
     return model
@@ -83,6 +84,18 @@ struct WalletTests {
     await restarted.cameToForeground()
     try await until("it is finished") { wallet.payments.current?.isFinished == true }
     #expect(server.movements.map(\.key) == [payment.uuidString])
+  }
+
+  @Test func whenTheNetworkReturnsPaymentsArePossibleAgain() async throws {
+    let wallet = try #require(try await signIn().wallet)
+    network.set(online: false)
+    server.setDown(true)
+    await wallet.account.refresh()
+    #expect(wallet.obstacle == .offline)
+
+    server.setDown(false)
+    network.set(online: true)
+    try await until("the account was read again") { wallet.obstacle == nil }
   }
 
   @Test func aRefreshKeepsTheProfile() async throws {

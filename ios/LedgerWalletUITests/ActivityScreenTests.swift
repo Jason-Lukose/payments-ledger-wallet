@@ -26,15 +26,15 @@ struct ActivityScreenTests {
     return test
   }
 
-  private func openActivity(_ app: XCUIApplication) {
-    app.tabBars.buttons["Activity"].tap()
+  private func openActivity(_ app: XCUIApplication) async throws {
+    try await app.tabBars.buttons["Activity"].press()
   }
 
   private func choose(_ filter: String, in app: XCUIApplication) async throws {
-    app.navigationBars.buttons["Filter"].tap()
+    try await app.navigationBars.buttons["Filter"].press()
     let choice = app.buttons[filter]
     try #require(await choice.appears())
-    choice.tap()
+    try await choice.press()
   }
 
   private func scroll(to element: XCUIElement, in app: XCUIApplication) async -> Bool {
@@ -47,7 +47,7 @@ struct ActivityScreenTests {
 
   @Test func scrollsPastOnePageWhileMoneyArrives() async throws {
     let test = try await start { $0.entries = transfers(70) }
-    openActivity(test.app)
+    try await openActivity(test.app)
     try #require(await row("Sent, Bob Example, -$1.00", in: test.app).appears())
 
     test.server.with {
@@ -61,7 +61,7 @@ struct ActivityScreenTests {
 
   @Test func pullingDownShowsWhatIsNew() async throws {
     let test = try await start { $0.entries = transfers(3) }
-    openActivity(test.app)
+    try await openActivity(test.app)
     let first = row("-$1.00", in: test.app)
     try #require(await first.appears())
     test.server.with { $0.entries.insert(.init(type: "DEPOSIT", amountMinor: 99_00), at: 0) }
@@ -76,7 +76,7 @@ struct ActivityScreenTests {
     let test = try await start {
       $0.entries = transfers(40) + [.init(type: "FEE", amountMinor: -25, minutesAgo: 90)]
     }
-    openActivity(test.app)
+    try await openActivity(test.app)
     let sent = row("-$1.00", in: test.app)
     try #require(await sent.appears())
 
@@ -111,15 +111,15 @@ struct ActivityScreenTests {
         """
     }
     let app = test.app
-    openActivity(app)
+    try await openActivity(app)
     let sent = row("-$20.00", in: app)
     try #require(await sent.appears())
 
     test.server.with { $0.isDown = true }
-    sent.tap()
+    try await sent.press()
     try #require(await app.buttons["Try again"].appears())
     test.server.with { $0.isDown = false }
-    app.buttons["Try again"].tap()
+    try await app.buttons["Try again"].press()
 
     let refunds = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Refunded,'"))
     #expect(await refunds.firstMatch.appears())
@@ -131,7 +131,7 @@ struct ActivityScreenTests {
 
   @Test func anErrorFurtherDownKeepsTheListAndCanBeRetried() async throws {
     let test = try await start { $0.entries = transfers(40) }
-    openActivity(test.app)
+    try await openActivity(test.app)
     try #require(await row("-$1.00", in: test.app).appears())
     test.server.with { $0.isDown = true }
 
@@ -139,7 +139,7 @@ struct ActivityScreenTests {
     #expect(await scroll(to: retry, in: test.app))
     #expect(row("-$1.29", in: test.app).exists)
     test.server.with { $0.isDown = false }
-    retry.tap()
+    try await retry.press()
     #expect(await scroll(to: row("-$1.39", in: test.app), in: test.app))
   }
 
@@ -149,7 +149,7 @@ struct ActivityScreenTests {
     }
     test.server.with { $0.isDown = true }
     let app = test.app
-    openActivity(app)
+    try await openActivity(app)
     #expect(await row("-$1.00", in: app).appears())
     let note = app.staticTexts["Can't connect. Check your internet connection."]
     #expect(await note.appears())
@@ -160,13 +160,13 @@ struct ActivityScreenTests {
     try await choose("Fees", in: app)
     #expect(await app.staticTexts["Can't show your activity"].appears())
     test.server.with { $0.isDown = false }
-    app.buttons["Try again"].tap()
+    try await app.buttons["Try again"].press()
     #expect(await row("-$0.25", in: app).appears())
   }
 
   @Test func anEmptyAccountSaysSo() async throws {
     let test = try await start { _ in }
-    openActivity(test.app)
+    try await openActivity(test.app)
     #expect(await test.app.staticTexts["No activity yet"].appears())
   }
 }

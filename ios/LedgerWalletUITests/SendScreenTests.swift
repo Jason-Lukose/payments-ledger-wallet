@@ -10,16 +10,15 @@ struct SendScreenTests {
 
   // MARK: - Steps
 
-  /// Opens the sheet, with the form or with an unfinished payment.
+  /// Opens the sheet.
   private func open(_ test: ScreenTest) async throws {
-    let sheet = test.app.navigationBars.matching(
-      NSPredicate(format: "identifier IN {'Send', 'Payment'}"))
-    try await tap(test.app.buttons["Send"], until: { sheet.firstMatch.exists })
+    let sheet = test.app.navigationBars["Send"]
+    try await tap(test.app.buttons["Send"], until: { sheet.exists })
   }
 
   private func find(_ username: String, _ test: ScreenTest) async throws {
     try await type(username, into: test.app.textFields["Username"], test.app.keyboards.firstMatch)
-    test.app.buttons["Find"].tap()
+    try await test.app.buttons["Find"].press()
   }
 
   /// While something is still moving, iOS sometimes loses a tap. Then this taps again. Never used for
@@ -100,7 +99,7 @@ struct SendScreenTests {
     #expect(has("@bob", test))
     #expect(has("$12.50", test))
     #expect(test.server.with { $0.payments }.isEmpty)
-    confirm.tap()
+    try await confirm.press()
 
     #expect(await shows("The payment went through.", test))
     #expect(has("$12.50", test))
@@ -110,7 +109,7 @@ struct SendScreenTests {
     #expect(payments.map(\.amountMinor) == [12_50])
 
     // Done closes the sheet, and the result is gone from Home too.
-    test.app.buttons["Done"].firstMatch.tap()
+    try await test.app.buttons["Done"].firstMatch.press()
     #expect(try await eventually { !test.app.navigationBars["Payment"].exists })
     #expect(await test.app.buttons["Send"].appears())
     #expect(!has("The payment went through.", test))
@@ -118,7 +117,7 @@ struct SendScreenTests {
 
   @Test func notEnoughMoneyIsSaidByTheServer() async throws {
     let test = try await ScreenTest(FakeLedger { $0.availableMinor = 5_00 })
-    try await review("20.00", test).tap()
+    try await review("20.00", test).press()
     #expect(await shows("Not sent", test))
     #expect(has("You don't have enough money for this payment. No money moved.", test))
     #expect(test.server.with { $0.payments }.isEmpty)
@@ -128,7 +127,7 @@ struct SendScreenTests {
     let test = try await ScreenTest()
     let confirm = try await review("5.00", test)
     let goOn = await stopAnswering(test.server)
-    confirm.tap()
+    try await confirm.press()
 
     let isSending = await shows("Sending…", test)
     let claimsSuccess = has("Sent", test)
@@ -144,7 +143,7 @@ struct SendScreenTests {
     // Three, so that "Checking" stays long enough to be seen.
     let test = try await ScreenTest(
       FakeLedger { $0.faults = [.loseAnswer, .loseAnswer, .loseAnswer] })
-    try await review("5.00", test).tap()
+    try await review("5.00", test).press()
 
     #expect(await shows("We don't know yet whether this payment went through.", test))
     #expect(!has("Not sent", test))
@@ -157,20 +156,13 @@ struct SendScreenTests {
   @Test func aPaymentSurvivesKillingTheApp() async throws {
     let test = try await ScreenTest(
       FakeLedger { $0.faults = Array(repeating: .loseAnswer, count: 50) })
-    try await review("5.00", test).tap()
+    try await review("5.00", test).press()
     #expect(await shows("Checking…", test))
 
     test.restart()
-    // Send shows that payment and not a new form.
-    try await open(test)
-    #expect(await test.app.navigationBars["Payment"].appears())
+    // Home shows that payment, and doesn't let the person start another.
     #expect(await shows("Checking…", test))
-    #expect(!test.app.textFields["Username"].exists)
-
-    // Closing changes nothing: Home still shows it, and it still ends.
-    test.app.buttons["Close"].tap()
-    #expect(try await eventually { !test.app.navigationBars["Payment"].exists })
-    #expect(await shows("Checking…", test))
+    #expect(!test.app.buttons["Send"].isEnabled)
     test.server.with { $0.faults = [] }
     #expect(await shows("The payment went through.", test))
     expectOnePayment(test)
@@ -196,7 +188,7 @@ struct SendScreenTests {
     field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 10))
     try await find("alice", test)
     #expect(await shows("You can't send money to yourself.", test))
-    test.app.buttons["Review"].tap()
+    try await test.app.buttons["Review"].press()
     #expect(await !test.app.navigationBars["Review"].appears(within: .seconds(3)))
   }
 
@@ -206,7 +198,7 @@ struct SendScreenTests {
     let test = try await ScreenTest()
     let confirm = try await review("50.01", test)
     #expect(has("You'll be asked for Face ID or your passcode", test))
-    confirm.tap()
+    try await confirm.press()
     // The question belongs to iOS, not to the app.
     let question = XCUIApplication(bundleIdentifier: "com.apple.LocalAuthenticationUIService")
     let cancel = question.buttons["Cancel"]
