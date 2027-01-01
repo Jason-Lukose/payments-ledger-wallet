@@ -514,7 +514,9 @@ struct ActivityListTests {
           check("another filter")
         }
       }
-      while list.hasOlder { await list.loadOlder() }
+      // At most one step for each entry. A mistake must fail here, not hang.
+      for _ in 0...atStart.count where list.hasOlder { await list.loadOlder() }
+      #expect(!list.hasOlder, "ACTIVITY_SEED=\(seed), never ended")
       check("the end")
     }
   }
