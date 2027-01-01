@@ -44,7 +44,7 @@ private struct PaymentSection: View {
       if payment.isFinished {
         Button("Done", action: dismiss)
       } else {
-        Text("You can close this screen or the app. That doesn't cancel the payment.")
+        Text("Closing this screen or the app doesn't cancel the payment.")
           .font(.footnote)
           .foregroundStyle(.secondary)
       }

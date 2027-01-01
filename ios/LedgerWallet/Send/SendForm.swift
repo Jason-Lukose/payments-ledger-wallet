@@ -59,6 +59,7 @@ struct SendForm: View {
             .disabled(model.username.isEmpty)
         }
       }
+      .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
       switch model.recipient {
       case .found(let person): PersonRow(person: person)
       case .problem(let problem): ProblemText(problem.explanation)
@@ -75,6 +76,7 @@ struct SendForm: View {
           .focused($focus, equals: .amount)
         Text(currency).foregroundStyle(.secondary)
       }
+      .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
       if let problem = model.amountProblem {
         ProblemText(problem.explanation ?? "Enter an amount.")
       }
