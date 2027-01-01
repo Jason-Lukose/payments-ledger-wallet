@@ -30,13 +30,13 @@ struct ScreenTest {
 
   /// Use this and not `waitForExistence`. A test runs on the main queue, and while it keeps that
   /// queue busy, iOS can't report there that the app is running. Then `waitForExistence` sometimes
-  /// gives up at once. This one suspends between two looks, so the reports arrive.
+  /// gives up at once. This one suspends before every look, so the reports arrive.
   func wait(_ limit: Duration = .seconds(30), until condition: () -> Bool) async -> Bool {
     let end = ContinuousClock.now + limit
-    while !condition() {
-      guard ContinuousClock.now < end else { return false }
+    repeat {
       try? await Task.sleep(for: .milliseconds(100))
-    }
-    return true
+      if condition() { return true }
+    } while ContinuousClock.now < end
+    return false
   }
 }

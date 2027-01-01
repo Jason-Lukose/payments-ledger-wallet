@@ -56,6 +56,8 @@ struct HomeView: View {
         Button("Add test money", systemImage: "plus.circle") { isAdding = true }
       }
       .disabled(wallet.obstacle != nil)
+      // A list shows a disabled row in full strength, as if it still worked.
+      .opacity(wallet.obstacle == nil ? 1 : 0.4)
     } footer: {
       if let obstacle = wallet.obstacle {
         Text(obstacle.explanation)
