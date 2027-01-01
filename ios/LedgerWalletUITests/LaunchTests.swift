@@ -2,10 +2,10 @@ import Testing
 import XCUIAutomation
 
 @MainActor
-@Test func theAppOpens() {
+@Test func theAppOpens() async {
   let app = XCUIApplication()
   // Start signed out, whatever an earlier test left behind.
   app.launchArguments = ["-signedIn", "NO"]
   app.launch()
-  #expect(app.buttons["Sign in"].waitForExistence(timeout: 10))
+  #expect(await app.buttons["Sign in"].appears())
 }

@@ -53,7 +53,7 @@ extension AmountInput.Problem {
     switch self {
     case .empty: nil
     case .notAnAmount: "Enter an amount, such as 12.50."
-    case .tooManyDecimals: "That is less than the smallest coin."
+    case .tooManyDecimals: "Too many digits after the decimal separator."
     case .tooLarge: "This amount is too large."
     case .zero: "Enter an amount above zero."
     }
