@@ -23,8 +23,8 @@ struct HomeScreenTests {
   private func type(_ amount: String, in test: ScreenTest) async throws {
     let app = test.app
     let open = app.buttons["Add test money"]
-    try await open.press()
     let field = app.textFields["Amount"]
+    try await open.press(until: { field.exists })
     try await field.enter(amount)
   }
 
@@ -54,6 +54,24 @@ struct HomeScreenTests {
     #expect(app.staticTexts["The Activity tab shows everything."].exists)
   }
 
+  @Test func readsTheAccountOnceAtTheStartAndAgainAfterBeingAway() async throws {
+    let test = try await ScreenTest()
+    func reads() -> Int {
+      test.server.with { $0.requests.filter { $0.hasSuffix("/activity") }.count }
+    }
+    try #require(await test.app.staticTexts["$250.00"].appears())
+    // Time enough for a second one, if there were any.
+    try await Task.sleep(for: .seconds(2))
+    #expect(reads() == 1)
+
+    XCUIDevice.shared.press(.home)
+    let isAway = try await eventually { test.app.state != .runningForeground }
+    try #require(isAway)
+    test.server.with { $0.availableMinor = 300_00 }
+    test.app.activate()
+    #expect(await test.app.staticTexts["$300.00"].appears())
+  }
+
   @Test func anEmptyAccountSaysWhatToDo() async throws {
     let test = try await ScreenTest(FakeLedger { $0.availableMinor = 0 })
     let app = test.app
@@ -64,9 +82,8 @@ struct HomeScreenTests {
   @Test func twoTapsAddTestMoneyOnce() async throws {
     let test = try await ScreenTest()
     try await type("25", in: test)
-    try #require(await test.app.buttons["Add"].appears())
-    test.app.buttons["Add"].doubleTap()
-    #expect(await test.app.staticTexts["$275.00"].appears())
+    let balance = test.app.staticTexts["$275.00"]
+    try await test.app.buttons["Add"].press(twice: true, until: { balance.exists })
     #expect(!test.app.textFields["Amount"].exists)
     #expect(test.server.with { $0.payments.map(\.amountMinor) } == [25_00])
   }
@@ -74,9 +91,8 @@ struct HomeScreenTests {
   @Test func tooMuchTestMoneyIsRefusedInWords() async throws {
     let test = try await ScreenTest()
     try await type("1000000.01", in: test)
-    try await test.app.buttons["Add"].press()
     let reason = test.app.staticTexts["You can add at most $1,000,000.00 at a time."]
-    #expect(await reason.appears())
+    try await test.app.buttons["Add"].press(until: { reason.exists })
     #expect(test.server.with { $0.requests.filter { $0.hasPrefix("POST") } } == [])
   }
 
@@ -85,8 +101,7 @@ struct HomeScreenTests {
       FakeLedger { $0.faults = Array(repeating: .loseAnswer, count: 100) })
     let app = test.app
     try await type("25", in: test)
-    try await app.buttons["Add"].press()
-    #expect(await app.staticTexts[Self.unfinished].appears())
+    try await app.buttons["Add"].press(until: { app.staticTexts[Self.unfinished].exists })
     #expect(!app.buttons["Send"].isEnabled)
     #expect(!app.buttons["Add test money"].isEnabled)
 
@@ -104,8 +119,7 @@ struct HomeScreenTests {
     #expect(!app.buttons["Send"].exists)
 
     test.server.with { $0.balanceFails = false }
-    try await app.buttons["Try again"].press()
-    #expect(await app.staticTexts["$250.00"].appears())
+    try await app.buttons["Try again"].press(until: { app.staticTexts["$250.00"].exists })
     #expect(!app.staticTexts["Can't show your wallet"].exists)
   }
 
@@ -128,8 +142,7 @@ struct HomeScreenTests {
       $0.isDown = false
       $0.availableMinor = 300_00
     }
-    try await app.buttons["Try again"].press()
-    #expect(await app.staticTexts["$300.00"].appears())
+    try await app.buttons["Try again"].press(until: { app.staticTexts["$300.00"].exists })
     #expect(await warning.disappears())
     #expect(app.buttons["Send"].isEnabled)
   }

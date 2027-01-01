@@ -27,22 +27,31 @@ struct ActivityScreenTests {
   }
 
   private func openActivity(_ app: XCUIApplication) async throws {
-    try await app.tabBars.buttons["Activity"].press()
+    try await app.tabBars.buttons["Activity"].press(until: {
+      app.navigationBars["Activity"].exists
+    })
   }
 
-  private func choose(_ filter: String, in app: XCUIApplication) async throws {
-    try await app.navigationBars.buttons["Filter"].press()
+  private func choose(
+    _ filter: String, in app: XCUIApplication, until result: XCUIElement
+  ) async throws {
     let choice = app.buttons[filter]
-    try #require(await choice.appears())
-    try await choice.press()
+    try await app.navigationBars.buttons["Filter"].press(until: { choice.exists })
+    try await choice.press(until: { result.exists })
   }
 
-  private func scroll(to element: XCUIElement, in app: XCUIApplication) async -> Bool {
-    for _ in 0..<25 {
-      if element.exists && element.isHittable { return true }
+  /// Limited by time and not by a number of swipes: for a moment, all of them can be lost.
+  private func scroll(to element: XCUIElement, in app: XCUIApplication) async throws -> Bool {
+    let clock = ContinuousClock()
+    let end = clock.now + .seconds(90)
+    while clock.now < end {
+      if try await eventually(within: .milliseconds(300), { element.exists && element.isHittable })
+      {
+        return true
+      }
       app.swipeUp(velocity: .fast)
     }
-    return await element.appears(within: .seconds(5))
+    return false
   }
 
   @Test func scrollsPastOnePageWhileMoneyArrives() async throws {
@@ -53,7 +62,7 @@ struct ActivityScreenTests {
     test.server.with {
       $0.entries.insert(.init(type: "DEPOSIT", amountMinor: 99_00), at: 0)
     }
-    #expect(await scroll(to: row("-$1.69", in: test.app), in: test.app))
+    #expect(try await scroll(to: row("-$1.69", in: test.app), in: test.app))
     // One for Home, and three pages of 30 here.
     let pages = test.server.with { $0.requests.filter { $0.hasSuffix("/activity") }.count }
     #expect(pages == 4)
@@ -81,15 +90,13 @@ struct ActivityScreenTests {
     try #require(await sent.appears())
 
     // It is on the second page, so the server must have looked for it.
-    try await choose("Fees", in: test.app)
-    #expect(await row("Fee, -$0.25", in: test.app).appears())
+    try await choose("Fees", in: test.app, until: row("Fee, -$0.25", in: test.app))
     #expect(!sent.exists)
 
-    try await choose("Refunds and reversals", in: test.app)
-    #expect(await test.app.staticTexts["Nothing found"].appears())
+    try await choose(
+      "Refunds and reversals", in: test.app, until: test.app.staticTexts["Nothing found"])
 
-    try await choose("All activity", in: test.app)
-    #expect(await sent.appears())
+    try await choose("All activity", in: test.app, until: sent)
   }
 
   @Test func opensADetailWithItsHistory() async throws {
@@ -116,13 +123,11 @@ struct ActivityScreenTests {
     try #require(await sent.appears())
 
     test.server.with { $0.isDown = true }
-    try await sent.press()
-    try #require(await app.buttons["Try again"].appears())
+    try await sent.press(until: { app.buttons["Try again"].exists })
     test.server.with { $0.isDown = false }
-    try await app.buttons["Try again"].press()
 
     let refunds = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Refunded,'"))
-    #expect(await refunds.firstMatch.appears())
+    try await app.buttons["Try again"].press(until: { refunds.firstMatch.exists })
     #expect(refunds.count == 2)
     for fact in ["Fee, $0.25", "Refunded in total, $7.50"] {
       #expect(app.staticTexts[fact].exists, "\(fact) is missing")
@@ -136,11 +141,12 @@ struct ActivityScreenTests {
     test.server.with { $0.isDown = true }
 
     let retry = test.app.buttons["Try again"]
-    #expect(await scroll(to: retry, in: test.app))
+    #expect(try await scroll(to: retry, in: test.app))
     #expect(row("-$1.29", in: test.app).exists)
     test.server.with { $0.isDown = false }
-    try await retry.press()
-    #expect(await scroll(to: row("-$1.39", in: test.app), in: test.app))
+    let older = row("-$1.30", in: test.app)
+    try await retry.press(until: { older.exists })
+    #expect(try await scroll(to: row("-$1.39", in: test.app), in: test.app))
   }
 
   @Test func offlineShowsTheSavedActivityAndItsTime() async throws {
@@ -157,11 +163,10 @@ struct ActivityScreenTests {
     #expect(time.firstMatch.exists)
 
     // No fee was saved. That doesn't mean that there is none.
-    try await choose("Fees", in: app)
-    #expect(await app.staticTexts["Can't show your activity"].appears())
+    try await choose("Fees", in: app, until: app.staticTexts["Can't show your activity"])
     test.server.with { $0.isDown = false }
-    try await app.buttons["Try again"].press()
-    #expect(await row("-$0.25", in: app).appears())
+    let fee = row("-$0.25", in: app)
+    try await app.buttons["Try again"].press(until: { fee.exists })
   }
 
   @Test func anEmptyAccountSaysSo() async throws {

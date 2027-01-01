@@ -13,39 +13,12 @@ struct SendScreenTests {
   /// Opens the sheet.
   private func open(_ test: ScreenTest) async throws {
     let sheet = test.app.navigationBars["Send"]
-    try await tap(test.app.buttons["Send"], until: { sheet.exists })
+    try await test.app.buttons["Send"].press(until: { sheet.exists })
   }
 
-  private func find(_ username: String, _ test: ScreenTest) async throws {
-    try await type(username, into: test.app.textFields["Username"], test.app.keyboards.firstMatch)
-    try await test.app.buttons["Find"].press()
-  }
-
-  /// While something is still moving, iOS sometimes loses a tap. Then this taps again. Never used for
-  /// the button that sends money.
-  private func tap(_ button: XCUIElement, until isDone: () -> Bool) async throws {
-    try #require(await button.appears())
-    for _ in 0..<5 {
-      if button.exists, button.isHittable { button.tap() }
-      if try await eventually(within: .seconds(5), isDone) { return }
-    }
-    Issue.record("Tapping \(button) did nothing")
-  }
-
-  /// It loses letters too, while the keyboard appears.
-  private func type(
-    _ text: String, into field: XCUIElement, _ keyboard: XCUIElement
-  ) async throws {
-    try #require(await field.appears())
-    for _ in 0..<5 {
-      field.tap()
-      guard await keyboard.appears(within: .seconds(5)) else { continue }
-      field.typeText(text)
-      if try await eventually(within: .seconds(2), { field.value as? String == text }) { return }
-      let typed = (field.value as? String ?? "").count
-      field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: typed))
-    }
-    Issue.record("Typing into \(field) kept losing letters")
+  private func find(_ username: String, answer: String, _ test: ScreenTest) async throws {
+    try await test.app.textFields["Username"].enter(username)
+    try await test.app.buttons["Find"].press(until: { has(answer, test) })
   }
 
   /// Goes to the review step, and returns its Send button.
@@ -53,14 +26,19 @@ struct SendScreenTests {
     _ amount: String, for username: String = "bob", _ test: ScreenTest
   ) async throws -> XCUIElement {
     try await open(test)
-    try await find(username, test)
-    try #require(await shows("@bob", test))
-    try await type(amount, into: test.app.textFields["Amount"], test.app.keyboards.firstMatch)
+    try await find(username, answer: "@bob", test)
+    try await test.app.textFields["Amount"].enter(amount)
     let confirm = test.app.buttons["Send $\(amount)"]
-    try await tap(test.app.buttons["Review"], until: { confirm.exists })
+    try await test.app.buttons["Review"].press(until: { confirm.exists })
     // While the keyboard slides away, the button moves, and a tap can miss it.
     #expect(await test.app.keyboards.firstMatch.disappears())
     return confirm
+  }
+
+  /// The sheet then shows the payment.
+  private func send(_ confirm: XCUIElement, twice: Bool = false, _ test: ScreenTest) async throws {
+    let payment = test.app.navigationBars["Payment"]
+    try await confirm.press(twice: twice, until: { payment.exists })
   }
 
   /// A part of the text is enough: a row is read as one, such as "To, Bob Example".
@@ -101,7 +79,7 @@ struct SendScreenTests {
     #expect(has("@bob", test))
     #expect(has("$12.50", test))
     #expect(test.server.with { $0.payments }.isEmpty)
-    try await confirm.press()
+    try await send(confirm, test)
 
     #expect(await shows("The payment went through.", test))
     #expect(has("$12.50", test))
@@ -111,15 +89,16 @@ struct SendScreenTests {
     #expect(payments.map(\.amountMinor) == [12_50])
 
     // Done closes the sheet, and the result is gone from Home too.
-    try await test.app.buttons["Done"].firstMatch.press()
-    #expect(try await eventually { !test.app.navigationBars["Payment"].exists })
+    let home = test.app.navigationBars["Home"]
+    try await test.app.buttons["Done"].firstMatch.press(until: { home.exists && home.isHittable })
+    #expect(await test.app.navigationBars["Payment"].disappears())
     #expect(await test.app.buttons["Send"].appears())
     #expect(!has("The payment went through.", test))
   }
 
   @Test func notEnoughMoneyIsSaidByTheServer() async throws {
     let test = try await ScreenTest(FakeLedger { $0.availableMinor = 5_00 })
-    try await review("20.00", test).press()
+    try await send(review("20.00", test), test)
     #expect(await shows("Not sent", test))
     #expect(has("You don't have enough money for this payment. No money moved.", test))
     #expect(test.server.with { $0.payments }.isEmpty)
@@ -129,7 +108,7 @@ struct SendScreenTests {
     let test = try await ScreenTest()
     let confirm = try await review("5.00", test)
     let goOn = await stopAnswering(test.server)
-    try await confirm.press()
+    try await send(confirm, test)
 
     let isSending = await shows("Sending…", test)
     let claimsSuccess = has("The payment went through.", test)
@@ -145,7 +124,7 @@ struct SendScreenTests {
     // Three, so that "Checking" stays long enough to be seen.
     let test = try await ScreenTest(
       FakeLedger { $0.faults = [.loseAnswer, .loseAnswer, .loseAnswer] })
-    try await review("5.00", test).press()
+    try await send(review("5.00", test), test)
 
     #expect(await shows("We don't know yet whether this payment went through.", test))
     #expect(!has("Not sent", test))
@@ -159,7 +138,7 @@ struct SendScreenTests {
   @Test func aPaymentSurvivesKillingTheApp() async throws {
     let test = try await ScreenTest(
       FakeLedger { $0.faults = Array(repeating: .loseAnswer, count: 50) })
-    try await review("5.00", test).press()
+    try await send(review("5.00", test), test)
     #expect(await shows("Checking…", test))
 
     test.restart()
@@ -184,14 +163,10 @@ struct SendScreenTests {
   @Test func peopleWhoCannotBePaidAreExplained() async throws {
     let test = try await ScreenTest()
     try await open(test)
-    try await find("nobody", test)
-    #expect(await shows("There is nobody with this username.", test))
-    let field = test.app.textFields["Username"]
-    field.tap()
-    field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 10))
-    try await find("alice", test)
-    #expect(await shows("You can't send money to yourself.", test))
-    try await test.app.buttons["Review"].press()
+    try await find("nobody", answer: "There is nobody with this username.", test)
+    test.app.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 10))
+    try await find("alice", answer: "You can't send money to yourself.", test)
+    test.app.buttons["Review"].tap()
     #expect(await !test.app.navigationBars["Review"].appears(within: .seconds(3)))
   }
 
@@ -201,12 +176,12 @@ struct SendScreenTests {
     let test = try await ScreenTest()
     let confirm = try await review("50.01", test)
     #expect(has("You'll be asked for Face ID or your passcode", test))
-    try await confirm.press()
     // The question belongs to iOS, not to the app.
     let question = XCUIApplication(bundleIdentifier: "com.apple.LocalAuthenticationUIService")
     let cancel = question.buttons["Cancel"]
+    try await confirm.press(until: { cancel.exists })
     // Not until `cancel` is gone: it can briefly seem so without having been tapped.
-    try await tap(cancel, until: { has("Not confirmed. Nothing was sent.", test) })
+    try await cancel.press(until: { has("Not confirmed. Nothing was sent.", test) })
 
     #expect(await shows("Not confirmed. Nothing was sent.", test))
     #expect(!test.server.with { $0.requests }.contains("POST /v1/transfers"))
@@ -217,22 +192,8 @@ struct SendScreenTests {
 
   @Test func twoQuickTapsAreOnePayment() async throws {
     let test = try await ScreenTest()
-    try await review("5.00", test).doubleTap()
+    try await send(review("5.00", test), twice: true, test)
     #expect(await shows("The payment went through.", test))
     #expect(test.server.with { $0.payments }.count == 1)
   }
-}
-
-/// Like `XCUIElement.appears`, for anything else that a test waits for.
-@MainActor
-private func eventually(
-  within limit: Duration = .seconds(20), _ condition: () -> Bool
-) async throws -> Bool {
-  let clock = ContinuousClock()
-  let end = clock.now + limit
-  while !condition() {
-    guard clock.now < end else { return false }
-    try await clock.sleep(for: .milliseconds(100))
-  }
-  return true
 }

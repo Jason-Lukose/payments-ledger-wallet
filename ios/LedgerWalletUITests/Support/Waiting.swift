@@ -14,3 +14,17 @@ extension XCUIElement {
     return true
   }
 }
+
+/// Like `XCUIElement.appears`, for anything else that a test waits for.
+@MainActor
+func eventually(
+  within limit: Duration = .seconds(20), _ condition: () -> Bool
+) async throws -> Bool {
+  let clock = ContinuousClock()
+  let end = clock.now + limit
+  while !condition() {
+    guard clock.now < end else { return false }
+    try await clock.sleep(for: .milliseconds(100))
+  }
+  return true
+}

@@ -8,6 +8,7 @@ struct HomeView: View {
   @State private var isSending = false
   @State private var isAdding = false
   @State private var isRetrying = false
+  @State private var wasAway = false
   @Environment(\.scenePhase) private var phase
 
   var body: some View {
@@ -36,8 +37,11 @@ struct HomeView: View {
     .navigationTitle("Home")
     .refreshable { await wallet.account.refresh() }
     .onChange(of: phase) { _, phase in
-      // What was read before the app was left may be hours old.
-      if phase == .active {
+      // What was read before the app was left may be hours old. But at the start, the app also
+      // becomes active, and then `RootView` already asks for it.
+      if phase == .background { wasAway = true }
+      if phase == .active, wasAway {
+        wasAway = false
         Task { await wallet.account.refresh() }
       }
     }
