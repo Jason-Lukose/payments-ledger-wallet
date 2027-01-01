@@ -14,16 +14,19 @@ public actor Session: AccessTokens {
   private let store: any TokenStore
   private let server: SignInServer
   private let now: @Sendable () -> Date
+  private let whenExpired: @Sendable (Session) async -> Void
 
-  /// `tokens` must already be in the store.
+  /// `tokens` must already be in the store. `whenExpired` is called if Keycloak ends the sign-in.
   init(
     tokens: Tokens, store: any TokenStore, server: SignInServer,
-    now: @escaping @Sendable () -> Date
+    now: @escaping @Sendable () -> Date,
+    whenExpired: @escaping @Sendable (Session) async -> Void = { _ in }
   ) {
     self.tokens = tokens
     self.store = store
     self.server = server
     self.now = now
+    self.whenExpired = whenExpired
   }
 
   public func current() async throws -> String {
@@ -47,9 +50,20 @@ public actor Session: AccessTokens {
   func end() -> String? {
     guard let last = tokens?.refreshToken else { return nil }
     tokens = nil
+    // Nobody can use its result any more, and sign-out shouldn't wait for a slow network.
+    refreshing?.cancel()
     // If this fails, `SignInModel` deletes them at the next start, before using any.
     try? store.delete()
     return last
+  }
+
+  /// Saves who signed in, next to the tokens.
+  func remember(_ profile: Profile) {
+    guard var tokens, tokens.profile != profile else { return }
+    tokens.profile = profile
+    self.tokens = tokens
+    // If this fails, the app needs a network after the next start to know who it is.
+    try? store.save(tokens)
   }
 
   /// Everyone who needs a new token waits for the same request. It runs in a task of its own, so
@@ -72,16 +86,19 @@ public actor Session: AccessTokens {
     defer { refreshing = nil }
     guard let old = tokens else { return }
     do {
-      let new = try await server.tokens(forRefreshToken: old.refreshToken)
+      var new = try await server.tokens(forRefreshToken: old.refreshToken)
       // Signed out meanwhile: these tokens must not reach the store.
-      guard tokens != nil else { return }
+      guard let tokens else { return }
+      new.profile = tokens.profile
       // Saved before anyone uses them. If saving fails, the user can continue until the app closes.
       try? store.save(new)
-      tokens = new
+      self.tokens = new
     } catch .noAnswer {
       throw APIError.noAnswer
     } catch .invalidGrant {
       _ = end()
+      // Not awaited: it waits for payments to stop, and they may be waiting for this refresh.
+      Task { await whenExpired(self) }
       throw APIError.signInNeeded
     } catch .unreadable(let status) {
       throw APIError.unreadable(status: status)

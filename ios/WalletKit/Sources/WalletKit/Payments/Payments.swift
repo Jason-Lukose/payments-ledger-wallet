@@ -136,7 +136,7 @@ public final class Payments {
     }
   }
 
-  /// Call this at sign-out, before the tokens are deleted. An unfinished payment stays saved, and
+  /// Call this at sign-out. An unfinished payment stays saved, and
   /// continues when its owner signs in again.
   public func stop() async {
     stopped = true

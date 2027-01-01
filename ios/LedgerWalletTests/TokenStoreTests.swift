@@ -76,7 +76,11 @@ struct TokenStoreTests {
     let nowhere = try #require(URL(string: "http://localhost:1"))
     let model = SignInModel(
       server: SignInServer(issuer: nowhere, transport: NoNetwork()), apiURL: nowhere,
-      transport: NoNetwork(), browser: SystemBrowser(), store: store, defaults: emptySettings)
+      transport: NoNetwork(), browser: SystemBrowser(), store: store,
+      walletStore: try WalletStore.open(
+        in: URL.temporaryDirectory.appending(path: "TokenStoreTests/\(UUID())")),
+      limit: ApprovalLimit(defaults: emptySettings), connectivity: NetworkConnectivity(),
+      defaults: emptySettings)
     await model.start()
 
     #expect(try items().isEmpty)

@@ -162,7 +162,8 @@ struct SessionTests {
   // MARK: - After the end
 
   @Test func aRefreshThatFinishesAfterSignOutChangesNothing() async throws {
-    let gate = keycloak.hold("token")
+    // Its answer was already here when the request was cancelled.
+    let gate = keycloak.hold("token", evenIfCancelled: true)
     let callers = await callers(3)
     await gate.arrival()
 

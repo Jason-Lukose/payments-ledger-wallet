@@ -22,7 +22,10 @@ struct SignInModelTests {
     return SignInModel(
       server: SignInServer(issuer: issuer, transport: keycloak, now: now),
       apiURL: try #require(URL(string: "http://localhost:1")), transport: keycloak,
-      browser: browser, store: store ?? self.store, defaults: defaults, now: now)
+      browser: browser, store: store ?? self.store,
+      walletStore: try WalletStore.open(in: Phone.newFolder()),
+      limit: ApprovalLimit(defaults: .inMemory(), approver: FakeApprover()),
+      connectivity: FakeConnectivity(), defaults: defaults, now: now)
   }
 
   private func signedInModel() async throws -> SignInModel {
@@ -89,11 +92,10 @@ struct SignInModelTests {
     keycloak.fail("me", .unreachable(.notConnectedToInternet))
     await restarted.start()
     #expect(restarted.signedIn != nil)
-    #expect(restarted.profile == nil)
+    #expect(restarted.profile?.displayName == "Alice Example")
     #expect(restarted.message == .noConnection)
 
     await restarted.loadProfile()
-    #expect(restarted.profile?.displayName == "Alice Example")
     #expect(restarted.message == nil)
   }
 
@@ -152,7 +154,7 @@ struct SignInModelTests {
     keycloak.expireAccessTokens()
     keycloak.endAllSessions()
     await model.loadProfile()
-    #expect(model.isSignedOut)
+    try await until("it is signed out") { model.isSignedOut }
     #expect(model.message == .signInExpired)
     #expect(store.load() == nil)
   }

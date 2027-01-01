@@ -17,7 +17,7 @@ public final class ApprovalLimit {
   public private(set) var amount: Money
 
   private let defaults: UserDefaults
-  private let approver: any Approver
+  let approver: any Approver
 
   public init(defaults: UserDefaults = .standard, approver: any Approver = DeviceOwnerApprover()) {
     self.defaults = defaults

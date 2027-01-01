@@ -144,6 +144,15 @@ public actor WalletStore: PaymentStorage, ModelActor {
     }
   }
 
+  /// For a start without a sign-in: the app may have been killed in the middle of a sign-out.
+  func deleteAllCaches() {
+    let files = try? FileManager.default.contentsOfDirectory(
+      at: folder, includingPropertiesForKeys: nil)
+    for file in files ?? [] where file.pathExtension == "json" {
+      try? FileManager.default.removeItem(at: file)
+    }
+  }
+
   private func cacheFile(of owner: UUID) -> URL {
     folder.appending(path: "account-\(owner).json")
   }

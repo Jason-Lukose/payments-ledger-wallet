@@ -34,7 +34,7 @@ struct StartView: View {
 
   @ViewBuilder private var content: some View {
     switch signIn.state {
-    case .starting:
+    case .starting, .signingOut:
       ProgressView()
     case .signedOut, .signingIn:
       Text("Test money only.").foregroundStyle(.secondary)

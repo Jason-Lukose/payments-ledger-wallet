@@ -11,6 +11,8 @@ public final class SignInModel {
     case signedOut
     case signingIn
     case signedIn(SignedIn)
+    /// Nothing new can start any more. This only takes a moment, also without a network.
+    case signingOut
   }
 
   /// Everything that belongs to one sign-in. Its `api` stops working when the sign-in ends.
@@ -28,8 +30,10 @@ public final class SignInModel {
   }
 
   public private(set) var state = State.starting
-  /// Nil until the API has answered. A restored sign-in may be offline.
+  /// Nil until the API has said who signed in. After that it is also known without a network.
   public private(set) var profile: Profile?
+  /// There is one whenever there is a profile.
+  public private(set) var wallet: Wallet?
   public private(set) var message: Message?
 
   private let server: SignInServer
@@ -37,12 +41,18 @@ public final class SignInModel {
   private let transport: any Transport
   private let browser: any SignInBrowser
   private let store: any TokenStore
+  private let walletStore: WalletStore
+  private let limit: ApprovalLimit
+  private let connectivity: any Connectivity
   private let defaults: UserDefaults
   private let now: @Sendable () -> Date
+  /// Tests replace it, so that they don't have to wait.
+  var retryTiming = RetryTiming.real
 
   public init(
     server: SignInServer, apiURL: URL, transport: any Transport, browser: any SignInBrowser,
-    store: any TokenStore, defaults: UserDefaults = .standard,
+    store: any TokenStore, walletStore: WalletStore, limit: ApprovalLimit,
+    connectivity: any Connectivity, defaults: UserDefaults = .standard,
     now: @escaping @Sendable () -> Date = { .now }
   ) {
     self.server = server
@@ -50,6 +60,9 @@ public final class SignInModel {
     self.transport = transport
     self.browser = browser
     self.store = store
+    self.walletStore = walletStore
+    self.limit = limit
+    self.connectivity = connectivity
     self.defaults = defaults
     self.now = now
   }
@@ -67,6 +80,7 @@ public final class SignInModel {
     guard case .starting = state else { return }
     guard mayRestore else {
       try? store.delete()
+      await walletStore.deleteAllCaches()
       state = .signedOut
       return
     }
@@ -114,13 +128,22 @@ public final class SignInModel {
     message = nil
     do {
       let profile = try await signedIn.api.me()
-      guard isCurrent(signedIn) else { return }
-      self.profile = profile
+      await signedIn.session.remember(profile)
+      await show(profile, for: signedIn)
     } catch APIError.signInNeeded {
       await signInExpired(signedIn)
     } catch {
       guard isCurrent(signedIn), !(error is CancellationError) else { return }
       message = error as? APIError == .noAnswer ? .noConnection : .serverProblem
+    }
+  }
+
+  /// Call this when the app comes to the foreground.
+  public func cameToForeground() async {
+    if let wallet {
+      await wallet.resume()
+    } else {
+      await loadProfile()
     }
   }
 
@@ -140,20 +163,45 @@ public final class SignInModel {
   }
 
   private func begin(_ tokens: Tokens) async {
-    let session = Session(tokens: tokens, store: store, server: server, now: now)
+    let session = Session(tokens: tokens, store: store, server: server, now: now) {
+      [weak self] session in
+      await self?.expired(session)
+    }
     let api = WalletAPI(baseURL: apiURL, transport: transport, tokens: session)
-    state = .signedIn(SignedIn(api: api, session: session))
+    let signedIn = SignedIn(api: api, session: session)
+    state = .signedIn(signedIn)
+    if let profile = tokens.profile {
+      await show(profile, for: signedIn)
+    }
     await loadProfile()
   }
 
+  private func show(_ profile: Profile, for signedIn: SignedIn) async {
+    guard isCurrent(signedIn) else { return }
+    self.profile = profile
+    guard wallet == nil else { return }
+    let wallet = Wallet(
+      profile: profile, api: signedIn.api, store: walletStore, limit: limit,
+      connectivity: connectivity, timing: retryTiming)
+    self.wallet = wallet
+    await wallet.resume()
+  }
+
+  private func expired(_ session: Session) async {
+    guard case .signedIn(let signedIn) = state, signedIn.session === session else { return }
+    await end(signedIn, message: .signInExpired)
+  }
+
+  /// The sign-in must be the current one. Nobody can sign in until the wallet is closed.
   private func end(_ signedIn: SignedIn, message: Message?) async {
+    state = .signingOut
     mayRestore = false
     let refreshToken = await signedIn.session.end()
-    if isCurrent(signedIn) {
-      state = .signedOut
-      profile = nil
-      self.message = message
-    }
+    await wallet?.close()
+    wallet = nil
+    profile = nil
+    self.message = message
+    state = .signedOut
     if let refreshToken {
       await server.endSession(refreshToken: refreshToken)
     }

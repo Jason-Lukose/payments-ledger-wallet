@@ -24,7 +24,10 @@ final class FakeKeycloak: Transport {
     var requests: [Request] = []
     var issued = 0
     var refreshTokens: Set<String> = []
-    var accessTokens: Set<String> = []
+    /// Whose each one is.
+    var accessTokens: [String: User] = [:]
+    var user = User(username: "alice")
+    var answersCancelled: Set<String> = []
     var faults: [String: Fault] = [:]
     var gates: [String: Gate] = [:]
   }
@@ -47,16 +50,25 @@ final class FakeKeycloak: Transport {
     state.withLock { $0.faults[endpoint] = fault }
   }
 
+  /// Whoever types their password from now on.
+  func signInAs(_ user: User) { state.withLock { $0.user = user } }
+
+  /// Whose token this is, if the API would accept it.
+  func user(of token: String) -> User? { state.withLock { $0.accessTokens[token] } }
+
   /// Requests to this endpoint wait until the test opens the gate.
-  func hold(_ endpoint: String) -> Gate {
-    let gate = Gate()
-    state.withLock { $0.gates[endpoint] = gate }
+  func hold(_ endpoint: String, evenIfCancelled: Bool = false) -> Gate {
+    let gate = Gate(ignoresCancellation: evenIfCancelled)
+    state.withLock {
+      $0.gates[endpoint] = gate
+      if evenIfCancelled { $0.answersCancelled.insert(endpoint) }
+    }
     return gate
   }
 
   /// The API refuses all access tokens from before.
   func expireAccessTokens() {
-    state.withLock { $0.accessTokens = [] }
+    state.withLock { $0.accessTokens = [:] }
   }
 
   func endAllSessions() {
@@ -82,7 +94,9 @@ final class FakeKeycloak: Transport {
     }
     await gate?.pass()
     // As URLSession does.
-    if Task.isCancelled { throw URLError(.cancelled) }
+    if Task.isCancelled, !state.withLock({ $0.answersCancelled.contains(endpoint) }) {
+      throw URLError(.cancelled)
+    }
 
     switch fault {
     case .unreachable(let code): throw URLError(code)
@@ -120,14 +134,14 @@ final class FakeKeycloak: Transport {
         return (204, "")
       case "me":
         let header = request.value(forHTTPHeaderField: "Authorization") ?? ""
-        guard state.accessTokens.contains(String(header.dropFirst("Bearer ".count))) else {
+        guard let user = state.accessTokens[String(header.dropFirst("Bearer ".count))] else {
           return (401, "")
         }
         return (
           200,
           """
-          {"accountId": "\(UUID())", "currency": "USD", "username": "alice",
-           "displayName": "Alice Example"}
+          {"accountId": "\(user.account)", "currency": "USD", "username": "\(user.username)",
+           "displayName": "\(user.username.capitalized) Example"}
           """
         )
       default: return (404, "")
@@ -137,7 +151,7 @@ final class FakeKeycloak: Transport {
 
   private static func issue(_ state: inout State) -> Int {
     state.issued += 1
-    state.accessTokens.insert("access-\(state.issued)")
+    state.accessTokens["access-\(state.issued)"] = state.user
     state.refreshTokens.insert("refresh-\(state.issued)")
     return state.issued
   }
@@ -165,19 +179,38 @@ final class Gate: Sendable {
   private struct State {
     var isOpen = false
     var arrived = false
-    var held: [CheckedContinuation<Void, Never>] = []
+    var held: [UUID: CheckedContinuation<Void, Never>] = [:]
     var watchers: [CheckedContinuation<Void, Never>] = []
   }
 
   private let state = Mutex(State())
+  private let ignoresCancellation: Bool
 
+  init(ignoresCancellation: Bool = false) { self.ignoresCancellation = ignoresCancellation }
+
+  /// Returns early if the app cancels the request, as with a real one.
   func pass() async {
+    let id = UUID()
+    await withTaskCancellationHandler {
+      await wait(id)
+    } onCancel: {
+      if !ignoresCancellation {
+        state.withLock { $0.held.removeValue(forKey: id) }?.resume()
+      }
+    }
+  }
+
+  private func wait(_ id: UUID) async {
     await withCheckedContinuation { continuation in
       let ready = state.withLock { state in
         var ready = state.watchers
         state.watchers = []
         state.arrived = true
-        if state.isOpen { ready.append(continuation) } else { state.held.append(continuation) }
+        if state.isOpen || (Task.isCancelled && !ignoresCancellation) {
+          ready.append(continuation)
+        } else {
+          state.held[id] = continuation
+        }
         return ready
       }
       ready.forEach { $0.resume() }
@@ -205,11 +238,11 @@ final class Gate: Sendable {
 
   func open() {
     let held = state.withLock { state in
-      defer { state.held = [] }
+      defer { state.held = [:] }
       state.isOpen = true
       return state.held
     }
-    held.forEach { $0.resume() }
+    held.values.forEach { $0.resume() }
   }
 }
 
