@@ -27,7 +27,6 @@ final class FakeKeycloak: Transport {
     var accessTokens: Set<String> = []
     var faults: [String: Fault] = [:]
     var gates: [String: Gate] = [:]
-    var observers: [String: @Sendable () -> Void] = [:]
   }
 
   private let state = Mutex(State())
@@ -55,11 +54,6 @@ final class FakeKeycloak: Transport {
     return gate
   }
 
-  /// Runs when a request to this endpoint arrives.
-  func observe(_ endpoint: String, _ observer: @escaping @Sendable () -> Void) {
-    state.withLock { $0.observers[endpoint] = observer }
-  }
-
   /// The API refuses all access tokens from before.
   func expireAccessTokens() {
     state.withLock { $0.accessTokens = [] }
@@ -82,15 +76,13 @@ final class FakeKeycloak: Transport {
   func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
     let endpoint = request.url?.lastPathComponent ?? ""
     let form = Self.form(request)
-    let (fault, gate, observer) = state.withLock { state in
+    let (fault, gate) = state.withLock { state in
       state.requests.append(Request(endpoint: endpoint, form: form, request: request))
-      return (
-        state.faults.removeValue(forKey: endpoint), state.gates[endpoint],
-        state.observers[endpoint]
-      )
+      return (state.faults.removeValue(forKey: endpoint), state.gates[endpoint])
     }
-    observer?()
     await gate?.pass()
+    // As URLSession does.
+    if Task.isCancelled { throw URLError(.cancelled) }
 
     switch fault {
     case .unreachable(let code): throw URLError(code)
@@ -192,14 +184,22 @@ final class Gate: Sendable {
     }
   }
 
-  /// Returns once a request is waiting.
+  /// Returns once a request is waiting, or when the test runs out of time.
   func arrival() async {
-    await withCheckedContinuation { continuation in
-      let arrived = state.withLock { state in
-        if !state.arrived { state.watchers.append(continuation) }
-        return state.arrived
+    await withTaskCancellationHandler {
+      await withCheckedContinuation { continuation in
+        let arrived = state.withLock { state in
+          if !state.arrived { state.watchers.append(continuation) }
+          return state.arrived
+        }
+        if arrived { continuation.resume() }
       }
-      if arrived { continuation.resume() }
+    } onCancel: {
+      let watchers = state.withLock { state in
+        defer { state.watchers = [] }
+        return state.watchers
+      }
+      watchers.forEach { $0.resume() }
     }
   }
 

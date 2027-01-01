@@ -4,6 +4,7 @@ import Testing
 @testable import WalletKit
 
 /// M-12: many requests that fail together cause one refresh.
+@Suite(.timeLimit(.minutes(1)))
 struct SessionTests {
   let clock = FakeClock()
   let keycloak: FakeKeycloak
@@ -31,7 +32,7 @@ struct SessionTests {
     let tasks = (0..<count).map { _ in
       Task.immediate { try await session.replacement(for: rejected) }
     }
-    _ = try? await session.replacement(for: "some older token")
+    _ = try? await session.current()
     return tasks
   }
 

@@ -4,6 +4,7 @@ import Testing
 @testable import WalletKit
 
 @MainActor
+@Suite(.timeLimit(.minutes(1)))
 struct SignInModelTests {
   let keycloak = FakeKeycloak()
   let store = InMemoryTokenStore()
