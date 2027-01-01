@@ -34,6 +34,8 @@ final class FakeLedger: Sendable {
 
   struct State {
     var isDown = false
+    /// Only the balance can't be read. The app still learns who signed in.
+    var balanceFails = false
     var availableMinor = 250_00
     var heldMinor = 0
     /// Newest first.
@@ -86,6 +88,8 @@ final class FakeLedger: Sendable {
           """)
       case ("GET", "v1", "accounts") where path.last == "activity":
         return activity(request, state)
+      case ("GET", "v1", "accounts") where state.balanceFails:
+        return .problem(503, "SERVICE_UNAVAILABLE")
       case ("GET", "v1", "accounts"):
         return .ok(
           """
