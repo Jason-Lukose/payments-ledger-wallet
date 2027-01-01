@@ -60,7 +60,10 @@ struct SignInEndToEndTests {
     try type(try setting("E2E_ALICE_PASSWORD"), into: password)
     password.typeText("\n")
 
-    try #require(app.staticTexts["Signed in as Alice Example"].waitForExistence(timeout: 30))
+    let settings = app.tabBars.buttons["Settings"]
+    try #require(settings.waitForExistence(timeout: 30))
+    settings.tap()
+    try #require(app.staticTexts["Signed in as Alice Example"].waitForExistence(timeout: 10))
 
     app.buttons["Sign out"].tap()
     try #require(signIn.waitForExistence(timeout: 10))

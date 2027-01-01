@@ -1,8 +1,8 @@
 import SwiftUI
 import WalletKit
 
-/// Sign in, see who is signed in, and sign out. Home replaces the signed-in part.
-struct StartView: View {
+/// Everything before there is a wallet to show.
+struct SignInView: View {
   let signIn: SignInModel
 
   var body: some View {
@@ -45,9 +45,8 @@ struct StartView: View {
       .controlSize(.large)
       .disabled(isSigningIn)
     case .signedIn:
-      if let profile = signIn.profile {
-        Text("Signed in as \(profile.displayName)")
-      } else if signIn.message == nil {
+      // `RootView` shows the tabs instead as soon as the API has said whose wallet this is.
+      if signIn.message == nil {
         ProgressView("Loading your wallet")
       } else {
         Button("Try again") {
