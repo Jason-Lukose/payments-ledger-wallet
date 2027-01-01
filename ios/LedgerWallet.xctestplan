@@ -11,7 +11,9 @@
       "containerPath": "container:LedgerWallet.xcodeproj",
       "identifier": "A10000000000000000000007",
       "name": "LedgerWallet"
-    }
+    },
+    "preferredScreenCaptureFormat": "screenshots",
+    "uiTestingScreenshotsLifetime": "keepNever"
   },
   "testTargets": [
     {

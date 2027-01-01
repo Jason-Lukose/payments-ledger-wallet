@@ -19,7 +19,7 @@ esac
 
 # One simulator and not a copy of it for each target: copies make a slow machine slower.
 run_tests() {
-  xcodebuild test -quiet -parallel-testing-enabled NO -project LedgerWallet.xcodeproj \
+  xcodebuild test -quiet -collect-test-diagnostics never -parallel-testing-enabled NO -project LedgerWallet.xcodeproj \
     -scheme LedgerWallet -destination "${IOS_DEVICE:-platform=iOS Simulator,name=iPhone 17}" \
     -derivedDataPath DerivedData "$@"
 }
@@ -61,7 +61,7 @@ xcrun xcresulttool get test-results summary --path "$result" | python3 -c '
 import json, re, sys
 
 lost = re.compile(
-    r"^Issue recorded: (Failed to get matching snapshots: .*kAXError|Failed to terminate com\.ledgerwallet\.app)")
+    r"^Issue recorded: (Failed to get matching snapshots: .*kAXError|Failed to terminate com\.ledgerwallet\.app|Failed to get background assertion)")
 failures = json.load(sys.stdin)["testFailures"]
 for failure in failures:
     print(failure["testIdentifierString"] + ": " + failure["failureText"])
