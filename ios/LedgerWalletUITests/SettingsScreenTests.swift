@@ -9,19 +9,16 @@ struct SettingsScreenTests {
   private func openSettings(_ test: ScreenTest) async throws {
     let app = test.app
     let settings = app.tabBars.buttons["Settings"]
-    try #require(await test.wait { settings.exists })
-    settings.tap()
-    try #require(await test.wait { app.staticTexts["Signed in as Alice Example"].exists })
+    try await settings.press()
+    try #require(await app.staticTexts["Signed in as Alice Example"].appears())
   }
 
   private func saveLimit(_ amount: String, in test: ScreenTest) async throws {
     let app = test.app
-    app.buttons["Change limit"].tap()
+    try await app.buttons["Change limit"].press()
     let field = app.textFields["Amount"]
-    try #require(await test.wait { field.exists })
-    field.tap()
-    field.typeText(amount)
-    app.buttons["Save"].tap()
+    try await field.enter(amount)
+    try await app.buttons["Save"].press()
   }
 
   @Test func aLowerLimitIsSavedWithoutAQuestion() async throws {
@@ -30,9 +27,9 @@ struct SettingsScreenTests {
     #expect(test.app.staticTexts["Username, alice"].exists)
     #expect(test.app.staticTexts["Approval limit, $50.00"].exists)
     try await saveLimit("20", in: test)
-    #expect(await test.wait { test.app.staticTexts["Approval limit, $20.00"].exists })
+    #expect(await test.app.staticTexts["Approval limit, $20.00"].appears())
 
-    try await test.restart()
+    test.restart()
     try await openSettings(test)
     #expect(test.app.staticTexts["Approval limit, $20.00"].exists)
   }
@@ -48,17 +45,17 @@ struct SettingsScreenTests {
     // The question belongs to iOS, not to the app.
     let question = XCUIApplication(bundleIdentifier: "com.apple.springboard")
     let reason = "Send up to $80.00 without Face ID or passcode"
-    try #require(await test.wait { question.staticTexts[reason].exists })
+    try #require(await question.staticTexts[reason].appears())
     let result = app.staticTexts["Not confirmed. The limit hasn't changed."]
     // A tap is lost while the question is still moving.
     for _ in 0..<5 where !result.exists {
       let cancel = question.navigationBars.buttons["Cancel"]
       if cancel.exists { cancel.tap() }
-      _ = await test.wait(.seconds(3)) { result.exists }
+      _ = await result.appears(within: .seconds(3))
     }
     #expect(result.exists)
-    app.buttons["Cancel"].tap()
-    #expect(await test.wait { !app.textFields["Amount"].exists })
+    try await app.buttons["Cancel"].press()
+    #expect(await app.textFields["Amount"].disappears())
     #expect(app.staticTexts["Approval limit, $50.00"].exists)
   }
 
@@ -66,8 +63,8 @@ struct SettingsScreenTests {
     let test = try await ScreenTest()
     let app = test.app
     try await openSettings(test)
-    app.buttons["Sign out"].tap()
-    #expect(await test.wait { app.buttons["Sign in"].exists })
+    try await app.buttons["Sign out"].press()
+    #expect(await app.buttons["Sign in"].appears())
     #expect(!app.tabBars.firstMatch.exists)
     let personal = NSPredicate(format: "label CONTAINS[c] 'alice' OR label CONTAINS '$'")
     #expect(app.staticTexts.matching(personal).count == 0)
@@ -78,26 +75,23 @@ struct SettingsScreenTests {
       FakeLedger { $0.faults = Array(repeating: .loseAnswer, count: 100) })
     let app = test.app
     let add = app.buttons["Add test money"]
-    try #require(await test.wait { add.exists })
-    add.tap()
+    try await add.press()
     let field = app.textFields["Amount"]
-    try #require(await test.wait { field.exists })
-    field.tap()
-    field.typeText("25")
-    app.buttons["Add"].tap()
-    try #require(await test.wait { !field.exists })
+    try await field.enter("25")
+    try await app.buttons["Add"].press()
+    try #require(await field.disappears())
 
     try await openSettings(test)
-    app.buttons["Sign out"].tap()
+    try await app.buttons["Sign out"].press()
     let question = app.alerts["Your payment isn't finished"]
-    try #require(await test.wait { question.exists })
-    question.buttons["Cancel"].tap()
-    #expect(await test.wait { !question.exists })
+    try #require(await question.appears())
+    try await question.buttons["Cancel"].press()
+    #expect(await question.disappears())
     #expect(app.staticTexts["Signed in as Alice Example"].exists)
 
-    app.buttons["Sign out"].tap()
-    try #require(await test.wait { question.exists })
-    question.buttons["Sign out"].tap()
-    #expect(await test.wait { app.buttons["Sign in"].exists })
+    try await app.buttons["Sign out"].press()
+    try #require(await question.appears())
+    try await question.buttons["Sign out"].press()
+    #expect(await app.buttons["Sign in"].appears())
   }
 }

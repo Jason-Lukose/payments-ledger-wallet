@@ -14,29 +14,12 @@ struct ScreenTest {
       "LEDGER_WALLET_APIURL": address, "LEDGER_WALLET_SignInURL": address,
       "LEDGER_WALLET_ScreenTest": UUID().uuidString,
     ]
-    try await launch()
+    app.launch()
   }
 
   /// Kills the app and opens it again, with the same storage.
-  func restart() async throws {
+  func restart() {
     app.terminate()
-    try await launch()
-  }
-
-  private func launch() async throws {
     app.launch()
-    _ = await wait { app.state == .runningForeground && app.windows.firstMatch.exists }
-  }
-
-  /// Use this and not `waitForExistence`. A test runs on the main queue, and while it keeps that
-  /// queue busy, iOS can't report there that the app is running. Then `waitForExistence` sometimes
-  /// gives up at once. This one suspends before every look, so the reports arrive.
-  func wait(_ limit: Duration = .seconds(30), until condition: () -> Bool) async -> Bool {
-    let end = ContinuousClock.now + limit
-    repeat {
-      try? await Task.sleep(for: .milliseconds(100))
-      if condition() { return true }
-    } while ContinuousClock.now < end
-    return false
   }
 }
