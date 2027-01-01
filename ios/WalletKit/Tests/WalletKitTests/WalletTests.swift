@@ -88,7 +88,8 @@ struct WalletTests {
   @Test func aRefreshKeepsTheProfile() async throws {
     let model = try await signIn()
     keycloak.expireAccessTokens()
-    await model.loadProfile()
+    // Not `loadProfile()`: that would save the profile again.
+    await model.wallet?.account.refresh()
     #expect(tokens.load()?.refreshToken == "refresh-2")
     #expect(tokens.load()?.profile?.accountId == alice.account)
   }
