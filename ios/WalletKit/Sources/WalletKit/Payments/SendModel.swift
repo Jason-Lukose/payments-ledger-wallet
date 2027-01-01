@@ -135,7 +135,7 @@ public final class SendModel {
 
   /// Call this when the person leaves the field. An empty one is no mistake yet.
   public func amountEntered() {
-    showsAmountProblem = !amountText.isEmpty
+    if !amountText.isEmpty { showsAmountProblem = true }
   }
 
   /// Only for a hint. The balance on the phone may be old, so it is the server that decides.

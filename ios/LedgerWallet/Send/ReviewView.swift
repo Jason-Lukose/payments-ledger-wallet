@@ -23,6 +23,9 @@ struct ReviewView: View {
           )
         }
       }
+      if let explanation = model.notStarted?.explanation {
+        Section { ProblemText(explanation) }
+      }
       Section {
         Button {
           Task { await model.confirm(draft) }
@@ -34,9 +37,6 @@ struct ReviewView: View {
         .disabled(model.isConfirming)
         .listRowInsets(EdgeInsets())
         .listRowBackground(Color.clear)
-      }
-      if let explanation = model.notStarted?.explanation {
-        Section { ProblemText(explanation) }
       }
     }
     .navigationTitle("Review")

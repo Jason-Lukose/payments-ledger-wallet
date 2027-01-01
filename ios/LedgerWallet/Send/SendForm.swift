@@ -26,7 +26,7 @@ struct SendForm: View {
       }
       // At the top, because the keyboard would cover it at the bottom.
       ToolbarItem(placement: .confirmationAction) {
-        Button("Review") { model.startReview() }
+        Button("Review", action: review)
           .disabled(model.recipient == .searching)
       }
     }
@@ -91,6 +91,13 @@ struct SendForm: View {
         }
       }
     }
+  }
+
+  private func review() {
+    model.startReview()
+    guard model.draft == nil else { return }
+    // Something is missing. Go to it, and don't let the keyboard cover what is said about it.
+    if case .found = model.recipient { focus = nil } else { focus = .username }
   }
 
   private func find() {

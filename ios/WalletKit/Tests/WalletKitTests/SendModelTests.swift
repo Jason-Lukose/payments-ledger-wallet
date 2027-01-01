@@ -166,6 +166,8 @@ struct SendModelTests {
     model.username = "bob"
     await model.findRecipient()
     model.startReview()
+    // Hiding the keyboard, so that the text can be read, must not hide the text too.
+    model.amountEntered()
     #expect(model.amountProblem == .empty)
     #expect(model.draft == nil)
   }

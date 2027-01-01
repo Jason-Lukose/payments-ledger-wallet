@@ -45,9 +45,11 @@ struct SendView: View {
       .navigationTitle("Payment")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
-        // "Close" and not "Cancel", because it doesn't stop the payment.
-        ToolbarItem(placement: .cancellationAction) {
-          Button("Close") { dismiss() }
+        // "Close" and not "Cancel", because it doesn't stop the payment. A result has "Done".
+        if wallet.payments.current?.isFinished == false {
+          ToolbarItem(placement: .cancellationAction) {
+            Button("Close") { dismiss() }
+          }
         }
       }
     }

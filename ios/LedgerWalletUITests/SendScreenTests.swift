@@ -18,26 +18,29 @@ struct SendScreenTests {
   }
 
   private func find(_ username: String, _ test: ScreenTest) async throws {
-    try await type(username, into: test.app.textFields["Username"])
+    try await type(username, into: test.app.textFields["Username"], test.app.keyboards.firstMatch)
     test.app.buttons["Find"].tap()
   }
 
   /// While something is still moving, iOS sometimes loses a tap. Then this taps again. Never used for
   /// the button that sends money.
   private func tap(_ button: XCUIElement, until isDone: () -> Bool) async throws {
-    try #require(try await button.appears())
+    try #require(await button.appears())
     for _ in 0..<5 {
-      if button.exists { button.tap() }
+      if button.exists, button.isHittable { button.tap() }
       if try await eventually(within: .seconds(5), isDone) { return }
     }
     Issue.record("Tapping \(button) did nothing")
   }
 
   /// It loses letters too, while the keyboard appears.
-  private func type(_ text: String, into field: XCUIElement) async throws {
-    try #require(try await field.appears())
+  private func type(
+    _ text: String, into field: XCUIElement, _ keyboard: XCUIElement
+  ) async throws {
+    try #require(await field.appears())
     for _ in 0..<5 {
       field.tap()
+      guard await keyboard.appears(within: .seconds(5)) else { continue }
       field.typeText(text)
       if try await eventually(within: .seconds(2), { field.value as? String == text }) { return }
       let typed = (field.value as? String ?? "").count
@@ -52,8 +55,8 @@ struct SendScreenTests {
   ) async throws -> XCUIElement {
     try await open(test)
     try await find(username, test)
-    try #require(try await shows("@bob", test))
-    try await type(amount, into: test.app.textFields["Amount"])
+    try #require(await shows("@bob", test))
+    try await type(amount, into: test.app.textFields["Amount"], test.app.keyboards.firstMatch)
     let confirm = test.app.buttons["Send $\(amount)"]
     try await tap(test.app.buttons["Review"], until: { confirm.exists })
     return confirm
@@ -67,9 +70,10 @@ struct SendScreenTests {
   /// Whether it is there now.
   private func has(_ part: String, _ test: ScreenTest) -> Bool { text(part, test).exists }
 
-  /// Whether it is there, or appears soon.
-  private func shows(_ part: String, _ test: ScreenTest) async throws -> Bool {
-    try await text(part, test).appears()
+  /// Whether it is there, or appears soon. An unfinished payment is tried again after 30 seconds at
+  /// the latest, so a result can take that long.
+  private func shows(_ part: String, _ test: ScreenTest) async -> Bool {
+    await text(part, test).appears(within: .seconds(45))
   }
 
   /// The server gets requests, but answers none of them until the returned function is called.
@@ -98,7 +102,7 @@ struct SendScreenTests {
     #expect(test.server.with { $0.payments }.isEmpty)
     confirm.tap()
 
-    #expect(try await shows("The payment went through.", test))
+    #expect(await shows("The payment went through.", test))
     #expect(has("$12.50", test))
     #expect(has("Bob Example", test))
     let payments = test.server.with { $0.payments }
@@ -107,15 +111,15 @@ struct SendScreenTests {
 
     // Done closes the sheet, and the result is gone from Home too.
     test.app.buttons["Done"].firstMatch.tap()
-    #expect(try await test.app.navigationBars["Payment"].disappears())
-    #expect(try await test.app.buttons["Send"].appears())
+    #expect(try await eventually { !test.app.navigationBars["Payment"].exists })
+    #expect(await test.app.buttons["Send"].appears())
     #expect(!has("The payment went through.", test))
   }
 
   @Test func notEnoughMoneyIsSaidByTheServer() async throws {
     let test = try await ScreenTest(FakeLedger { $0.availableMinor = 5_00 })
     try await review("20.00", test).tap()
-    #expect(try await shows("Not sent", test))
+    #expect(await shows("Not sent", test))
     #expect(has("You don't have enough money for this payment. No money moved.", test))
     #expect(test.server.with { $0.payments }.isEmpty)
   }
@@ -126,14 +130,14 @@ struct SendScreenTests {
     let goOn = await stopAnswering(test.server)
     confirm.tap()
 
-    let isSending = try await shows("Sending…", test)
+    let isSending = await shows("Sending…", test)
     let claimsSuccess = has("Sent", test)
     let canBeCancelled = test.app.buttons["Cancel"].exists || test.app.buttons["Done"].exists
     goOn()
     #expect(isSending)
     #expect(!claimsSuccess)
     #expect(!canBeCancelled)
-    #expect(try await shows("The payment went through.", test))
+    #expect(await shows("The payment went through.", test))
   }
 
   @Test func aLostAnswerIsCheckedAndThenDone() async throws {
@@ -142,11 +146,11 @@ struct SendScreenTests {
       FakeLedger { $0.faults = [.loseAnswer, .loseAnswer, .loseAnswer] })
     try await review("5.00", test).tap()
 
-    #expect(try await shows("We don't know yet whether this payment went through.", test))
+    #expect(await shows("We don't know yet whether this payment went through.", test))
     #expect(!has("Not sent", test))
     #expect(!has("Sent", test))
     #expect(!test.app.buttons["Cancel"].exists)
-    #expect(try await shows("The payment went through.", test))
+    #expect(await shows("The payment went through.", test))
     expectOnePayment(test)
   }
 
@@ -154,21 +158,21 @@ struct SendScreenTests {
     let test = try await ScreenTest(
       FakeLedger { $0.faults = Array(repeating: .loseAnswer, count: 50) })
     try await review("5.00", test).tap()
-    #expect(try await shows("Checking…", test))
+    #expect(await shows("Checking…", test))
 
     test.restart()
     // Send shows that payment and not a new form.
     try await open(test)
-    #expect(try await test.app.navigationBars["Payment"].appears())
-    #expect(try await shows("Checking…", test))
+    #expect(await test.app.navigationBars["Payment"].appears())
+    #expect(await shows("Checking…", test))
     #expect(!test.app.textFields["Username"].exists)
 
     // Closing changes nothing: Home still shows it, and it still ends.
     test.app.buttons["Close"].tap()
-    #expect(try await test.app.navigationBars["Payment"].disappears())
-    #expect(try await shows("Checking…", test))
+    #expect(try await eventually { !test.app.navigationBars["Payment"].exists })
+    #expect(await shows("Checking…", test))
     test.server.with { $0.faults = [] }
-    #expect(try await shows("The payment went through.", test))
+    #expect(await shows("The payment went through.", test))
     expectOnePayment(test)
   }
 
@@ -186,14 +190,14 @@ struct SendScreenTests {
     let test = try await ScreenTest()
     try await open(test)
     try await find("nobody", test)
-    #expect(try await shows("There is nobody with this username.", test))
+    #expect(await shows("There is nobody with this username.", test))
     let field = test.app.textFields["Username"]
     field.tap()
     field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 10))
     try await find("alice", test)
-    #expect(try await shows("You can't send money to yourself.", test))
+    #expect(await shows("You can't send money to yourself.", test))
     test.app.buttons["Review"].tap()
-    #expect(!test.app.navigationBars["Review"].exists)
+    #expect(await !test.app.navigationBars["Review"].appears(within: .seconds(3)))
   }
 
   /// The simulator asks for a passcode even though it has none, so a phone without one is only
@@ -208,7 +212,7 @@ struct SendScreenTests {
     let cancel = question.buttons["Cancel"]
     try await tap(cancel, until: { !cancel.exists })
 
-    #expect(try await shows("Not confirmed. Nothing was sent.", test))
+    #expect(await shows("Not confirmed. Nothing was sent.", test))
     #expect(!test.server.with { $0.requests }.contains("POST /v1/transfers"))
     // They can try again, or go back and change the amount.
     #expect(confirm.isEnabled)
@@ -218,33 +222,21 @@ struct SendScreenTests {
   @Test func twoQuickTapsAreOnePayment() async throws {
     let test = try await ScreenTest()
     try await review("5.00", test).doubleTap()
-    #expect(try await shows("The payment went through.", test))
+    #expect(await shows("The payment went through.", test))
     #expect(test.server.with { $0.payments }.count == 1)
   }
 }
 
-extension XCUIElement {
-  /// An unfinished payment is tried again after 30 seconds at the latest, so a result can take that
-  /// long.
-  fileprivate func appears() async throws -> Bool {
-    try await eventually(within: .seconds(45)) { exists }
-  }
-  fileprivate func disappears() async throws -> Bool {
-    try await eventually(within: .seconds(45)) { !exists }
-  }
-}
-
-/// Looks again and again, and lets the main thread go in between. `waitForExistence` holds on to it.
-/// In an `async` test that sometimes makes it give up at once, or even stops the test runner.
+/// Like `XCUIElement.appears`, for anything else that a test waits for.
 @MainActor
 private func eventually(
-  within time: Duration, _ condition: () -> Bool
+  within limit: Duration = .seconds(20), _ condition: () -> Bool
 ) async throws -> Bool {
   let clock = ContinuousClock()
-  let end = clock.now + time
+  let end = clock.now + limit
   while !condition() {
     guard clock.now < end else { return false }
-    try await Task.sleep(for: .milliseconds(100))
+    try await clock.sleep(for: .milliseconds(100))
   }
   return true
 }
