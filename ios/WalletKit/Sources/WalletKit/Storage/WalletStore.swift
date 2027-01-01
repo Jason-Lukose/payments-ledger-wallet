@@ -18,14 +18,25 @@ protocol PaymentStorage: Sendable {
   func removeFinished(_ id: UUID) async throws(StorageProblem)
 }
 
-/// Everything the app keeps on disk, apart from tokens. Each row belongs to one person's wallet.
+/// Everything the app keeps on disk, apart from tokens and settings. Payments are in a database, and
+/// the cache is one file per person, so that deleting it leaves nothing behind. A database keeps
+/// deleted rows in its files for a while.
 ///
 /// An actor runs one method at a time, and none of these waits in the middle. So checking for an
 /// unfinished payment and saving a new one can't be separated by another tap.
-@ModelActor
-public actor WalletStore: PaymentStorage {
+public actor WalletStore: PaymentStorage, ModelActor {
 
   public static let defaultFolder = URL.applicationSupportDirectory.appending(path: "Wallet")
+
+  public nonisolated let modelContainer: ModelContainer
+  public nonisolated let modelExecutor: any ModelExecutor
+  private let folder: URL
+
+  private init(modelContainer: ModelContainer, folder: URL) {
+    self.modelContainer = modelContainer
+    modelExecutor = DefaultSerialModelExecutor(modelContext: ModelContext(modelContainer))
+    self.folder = folder
+  }
 
   /// Open it once, and use that one everywhere.
   public static func open(in folder: URL = defaultFolder) throws(StorageProblem) -> WalletStore {
@@ -34,8 +45,8 @@ public actor WalletStore: PaymentStorage {
       let settings = ModelConfiguration(
         url: folder.appending(path: "wallet.store"), cloudKitDatabase: .none)
       let container = try ModelContainer(
-        for: StoredPayment.self, StoredSnapshot.self, configurations: settings)
-      return WalletStore(modelContainer: container)
+        for: StoredPayment.self, configurations: settings)
+      return WalletStore(modelContainer: container, folder: folder)
     } catch {
       throw .cannotOpen
     }
@@ -98,41 +109,43 @@ public actor WalletStore: PaymentStorage {
 
   // MARK: - Cache
 
-  func snapshot(of owner: UUID) throws(StorageProblem) -> AccountSnapshot? {
-    try saving {
-      // Something an older version of the app wrote may be unreadable. Then there is no cache.
-      try storedSnapshot(of: owner).flatMap {
-        try? JSONDecoder().decode(AccountSnapshot.self, from: $0.data)
-      }
-    }
+  func snapshot(of owner: UUID) -> AccountSnapshot? {
+    // Something an older version of the app wrote may be unreadable. Then there is no cache.
+    guard let data = try? Data(contentsOf: cacheFile(of: owner)) else { return nil }
+    return try? JSONDecoder().decode(AccountSnapshot.self, from: data)
   }
 
   func save(_ snapshot: AccountSnapshot, of owner: UUID) throws(StorageProblem) {
-    try saving {
-      let data = try JSONEncoder().encode(snapshot)
-      if let stored = try storedSnapshot(of: owner) {
-        stored.data = data
-      } else {
-        modelContext.insert(StoredSnapshot(owner: owner, data: data))
-      }
+    do {
+      // Atomic: the app may be killed halfway. That writes a new file somewhere else first, so the
+      // folder's protection doesn't apply by itself.
+      try JSONEncoder().encode(snapshot).write(
+        to: cacheFile(of: owner),
+        options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    } catch {
+      throw .failed
     }
   }
 
   /// For sign-out. Removes the person's balance, activity and completed payment. Any other payment
   /// stays, because they don't know yet how it ended.
   func deleteCache(of owner: UUID) throws(StorageProblem) {
+    do {
+      try FileManager.default.removeItem(at: cacheFile(of: owner))
+    } catch CocoaError.fileNoSuchFile {
+      // Nothing was ever read, for example because the phone was offline.
+    } catch {
+      throw .failed
+    }
     try saving {
-      if let stored = try storedSnapshot(of: owner) {
-        modelContext.delete(stored)
-      }
       if let stored = try storedPayment(of: owner), case .finished(.done) = stored.payment.state {
         modelContext.delete(stored)
       }
     }
   }
 
-  private func storedSnapshot(of owner: UUID) throws -> StoredSnapshot? {
-    try modelContext.fetch(FetchDescriptor(predicate: #Predicate { $0.owner == owner })).first
+  private func cacheFile(of owner: UUID) -> URL {
+    folder.appending(path: "account-\(owner).json")
   }
 
   // MARK: - Saving
@@ -190,17 +203,5 @@ final class StoredPayment {
       } ?? .deposit,
       amount: Money(minorUnits: amountMinor, currency: currency), createdAt: createdAt,
       state: outcome.map { .finished($0) } ?? .checking)
-  }
-}
-
-@Model
-final class StoredSnapshot {
-  var owner: UUID
-  /// An `AccountSnapshot` as JSON. Nothing ever searches inside it.
-  var data: Data
-
-  init(owner: UUID, data: Data) {
-    self.owner = owner
-    self.data = data
   }
 }

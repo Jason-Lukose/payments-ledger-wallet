@@ -39,7 +39,7 @@ public final class Account {
 
   /// Shows what was saved last time.
   public func load() async {
-    let saved = try? await store.snapshot(of: owner)
+    let saved = await store.snapshot(of: owner)
     if snapshot == nil, !closed {
       snapshot = saved
     }

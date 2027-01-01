@@ -4,6 +4,8 @@
 <dict>
 	<key>APIURL</key>
 	<string>$(API_URL)</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Confirms that it is you before a large payment is sent.</string>
 	<key>SignInURL</key>
 	<string>$(SIGN_IN_URL)</string>
 </dict>

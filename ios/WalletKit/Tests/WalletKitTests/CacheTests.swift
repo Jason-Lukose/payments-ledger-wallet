@@ -63,14 +63,32 @@ struct CacheTests {
     try await hers.deleteCache()
     #expect(hers.snapshot == nil)
     let store = phone.storage.store
-    #expect(try await store.snapshot(of: alice.account) == nil)
-    #expect(try await store.snapshot(of: bob.account) != nil)
+    #expect(await store.snapshot(of: alice.account) == nil)
+    #expect(await store.snapshot(of: bob.account) != nil)
     #expect(try await store.payment(of: alice.account)?.id == unfinished.id)
 
     // Whatever a screen still asks for is not saved again.
     await hers.refresh()
     #expect(hers.snapshot == nil)
-    #expect(try await store.snapshot(of: alice.account) == nil)
+    #expect(await store.snapshot(of: alice.account) == nil)
+  }
+
+  /// Not even a file that only a tool could read.
+  @Test func signingOutLeavesNoTraceOfTheCache() async throws {
+    let folder = try #require(phone.folder)
+    func filesWithCache() throws -> [String] {
+      try FileManager.default.contentsOfDirectory(atPath: folder.path()).filter {
+        try Data(contentsOf: folder.appending(path: $0)).contains(Data("readAt".utf8))
+      }
+    }
+    let hers = try account(alice)
+    await hers.refresh()
+    #expect(try filesWithCache().count == 1)
+
+    try await hers.deleteCache()
+    #expect(try filesWithCache().isEmpty)
+    // Signing out twice, or without a cache, is fine.
+    try await hers.deleteCache()
   }
 
   @Test func signingOutKeepsOnlyResultsThatActivityDoesNotShow() async throws {
