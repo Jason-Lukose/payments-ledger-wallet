@@ -25,14 +25,14 @@ struct SettingsScreenTests {
   @Test func aLowerLimitIsSavedWithoutAQuestion() async throws {
     let test = try await ScreenTest()
     try await openSettings(test)
-    #expect(test.app.staticTexts["Username, alice"].exists)
-    #expect(test.app.staticTexts["Approval limit, $50.00"].exists)
+    #expect(await test.app.staticTexts["Username, alice"].appears())
+    #expect(await test.app.staticTexts["Approval limit, $50.00"].appears())
     let newLimit = test.app.staticTexts["Approval limit, $20.00"]
     try await saveLimit("20", in: test, until: { newLimit.exists })
 
     test.restart()
     try await openSettings(test)
-    #expect(test.app.staticTexts["Approval limit, $20.00"].exists)
+    #expect(await test.app.staticTexts["Approval limit, $20.00"].appears())
   }
 
   /// The simulator has no passcode, but iOS asks for one there anyway. So this can't show what the app

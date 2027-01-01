@@ -31,7 +31,7 @@ struct HomeScreenTests {
   @Test func showsTheBalance() async throws {
     let test = try await ScreenTest()
     #expect(await test.app.staticTexts["$250.00"].appears())
-    #expect(test.app.staticTexts["Test money only. It has no real value."].exists)
+    #expect(await test.app.staticTexts["Test money only. It has no real value."].appears())
     #expect(test.app.staticTexts.matching(Self.containing("On hold")).count == 0)
   }
 
@@ -46,12 +46,12 @@ struct HomeScreenTests {
     let test = try await ScreenTest(server)
     let app = test.app
     try #require(await app.staticTexts["$250.00"].appears())
-    #expect(app.staticTexts["On hold, $30.00"].exists)
+    #expect(await app.staticTexts["On hold, $30.00"].appears())
     app.swipeUp()
     let fifth = Self.row("-$5.00", in: app)
     #expect(await fifth.appears())
     #expect(!Self.row("-$6.00", in: app).exists)
-    #expect(app.staticTexts["The Activity tab shows everything."].exists)
+    #expect(await app.staticTexts["The Activity tab shows everything."].appears())
   }
 
   @Test func readsTheAccountOnceAtTheStartAndAgainAfterBeingAway() async throws {
@@ -76,7 +76,7 @@ struct HomeScreenTests {
     let test = try await ScreenTest(FakeLedger { $0.availableMinor = 0 })
     let app = test.app
     #expect(await app.staticTexts["$0.00"].appears())
-    #expect(app.staticTexts["Nothing yet. Add test money to start."].exists)
+    #expect(await app.staticTexts["Nothing yet. Add test money to start."].appears())
   }
 
   @Test func twoTapsAddTestMoneyOnce() async throws {
@@ -108,7 +108,7 @@ struct HomeScreenTests {
     test.server.with { $0.faults = [] }
     #expect(await app.staticTexts["$275.00"].appears())
     #expect(await app.staticTexts[Self.unfinished].disappears())
-    #expect(app.buttons["Send"].isEnabled)
+    #expect(try await eventually { app.buttons["Send"].isEnabled })
     #expect(test.server.with { $0.payments.count } == 1)
   }
 
@@ -132,11 +132,12 @@ struct HomeScreenTests {
 
     let warning = app.staticTexts["This may be out of date"]
     #expect(await warning.appears())
-    #expect(app.staticTexts["$250.00"].exists)
-    #expect(app.staticTexts.matching(Self.containing("Last updated")).count == 1)
+    #expect(await app.staticTexts["$250.00"].appears())
+    #expect(
+      try await eventually { app.staticTexts.matching(Self.containing("Last updated")).count == 1 })
     #expect(!app.buttons["Send"].isEnabled)
     #expect(!app.buttons["Add test money"].isEnabled)
-    #expect(app.staticTexts["You can't send or add money without a connection."].exists)
+    #expect(await app.staticTexts["You can't send or add money without a connection."].appears())
 
     test.server.with {
       $0.isDown = false
@@ -144,7 +145,7 @@ struct HomeScreenTests {
     }
     try await app.buttons["Try again"].press(until: { app.staticTexts["$300.00"].exists })
     #expect(await warning.disappears())
-    #expect(app.buttons["Send"].isEnabled)
+    #expect(try await eventually { app.buttons["Send"].isEnabled })
   }
 
   @Test func pullingDownRefreshes() async throws {

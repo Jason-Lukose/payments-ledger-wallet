@@ -75,15 +75,15 @@ struct SendScreenTests {
   @Test func aPaymentIsReviewedSentAndDone() async throws {
     let test = try await ScreenTest()
     let confirm = try await review("12.50", for: "@bob", test)
-    #expect(has("Bob Example", test))
-    #expect(has("@bob", test))
-    #expect(has("$12.50", test))
+    #expect(await shows("Bob Example", test))
+    #expect(await shows("@bob", test))
+    #expect(await shows("$12.50", test))
     #expect(test.server.with { $0.payments }.isEmpty)
     try await send(confirm, test)
 
     #expect(await shows("The payment went through.", test))
-    #expect(has("$12.50", test))
-    #expect(has("Bob Example", test))
+    #expect(await shows("$12.50", test))
+    #expect(await shows("Bob Example", test))
     let payments = test.server.with { $0.payments }
     #expect(payments.map(\.username) == ["bob"])
     #expect(payments.map(\.amountMinor) == [12_50])
@@ -100,7 +100,7 @@ struct SendScreenTests {
     let test = try await ScreenTest(FakeLedger { $0.availableMinor = 5_00 })
     try await send(review("20.00", test), test)
     #expect(await shows("Not sent", test))
-    #expect(has("You don't have enough money for this payment. No money moved.", test))
+    #expect(await shows("You don't have enough money for this payment. No money moved.", test))
     #expect(test.server.with { $0.payments }.isEmpty)
   }
 
@@ -175,7 +175,7 @@ struct SendScreenTests {
   @Test func aboveTheLimitNothingIsSentWithoutThePasscode() async throws {
     let test = try await ScreenTest()
     let confirm = try await review("50.01", test)
-    #expect(has("You'll be asked for Face ID or your passcode", test))
+    #expect(await shows("You'll be asked for Face ID or your passcode", test))
     // The question belongs to iOS, not to the app.
     let question = XCUIApplication(bundleIdentifier: "com.apple.LocalAuthenticationUIService")
     let cancel = question.buttons["Cancel"]
@@ -186,7 +186,7 @@ struct SendScreenTests {
     #expect(await shows("Not confirmed. Nothing was sent.", test))
     #expect(!test.server.with { $0.requests }.contains("POST /v1/transfers"))
     // They can try again, or go back and change the amount.
-    #expect(confirm.isEnabled)
+    #expect(try await eventually { confirm.isEnabled })
     #expect(test.app.navigationBars["Review"].buttons.firstMatch.isHittable)
   }
 

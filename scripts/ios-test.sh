@@ -35,4 +35,13 @@ for target in ["WalletKitTests", "LedgerWalletTests", "LedgerWalletUITests"]:
     missing |= not counts[target]["Passed"]
 sys.exit("A test target did not run." if missing else 0)
 '
+if [ "$status" != 0 ]; then
+  # xcodebuild only names the tests that failed.
+  xcrun xcresulttool get test-results summary --path "$result" | python3 -c '
+import json, sys
+
+for failure in json.load(sys.stdin)["testFailures"]:
+    print(failure["testIdentifierString"] + ": " + failure["failureText"])
+'
+fi
 exit "$status"

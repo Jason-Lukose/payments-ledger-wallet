@@ -78,7 +78,7 @@ struct ActivityScreenTests {
     let top = first.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
     top.press(forDuration: 0.1, thenDragTo: top.withOffset(CGVector(dx: 0, dy: 400)))
     #expect(await row("Test money added, +$99.00", in: test.app).appears())
-    #expect(first.exists)
+    #expect(await first.appears())
   }
 
   @Test func filtersByType() async throws {
@@ -128,9 +128,9 @@ struct ActivityScreenTests {
 
     let refunds = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Refunded,'"))
     try await app.buttons["Try again"].press(until: { refunds.firstMatch.exists })
-    #expect(refunds.count == 2)
+    #expect(try await eventually { refunds.count == 2 })
     for fact in ["Fee, $0.25", "Refunded in total, $7.50"] {
-      #expect(app.staticTexts[fact].exists, "\(fact) is missing")
+      #expect(await app.staticTexts[fact].appears(), "\(fact) is missing")
     }
   }
 
@@ -142,7 +142,7 @@ struct ActivityScreenTests {
 
     let retry = test.app.buttons["Try again"]
     #expect(try await scroll(to: retry, in: test.app))
-    #expect(row("-$1.29", in: test.app).exists)
+    #expect(await row("-$1.29", in: test.app).appears())
     test.server.with { $0.isDown = false }
     let older = row("-$1.30", in: test.app)
     try await retry.press(until: { older.exists })
@@ -160,7 +160,7 @@ struct ActivityScreenTests {
     let note = app.staticTexts["Can't connect. Check your internet connection."]
     #expect(await note.appears())
     let time = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Last updated'"))
-    #expect(time.firstMatch.exists)
+    #expect(await time.firstMatch.appears())
 
     // No fee was saved. That doesn't mean that there is none.
     try await choose("Fees", in: app, until: app.staticTexts["Can't show your activity"])
