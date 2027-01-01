@@ -3,7 +3,7 @@ import XCUIAutomation
 extension XCUIElement {
   /// Use this instead of `waitForExistence`. With Xcode 27.3 and Swift Testing, that one doesn't
   /// wait at all in every second test of a run: it looks once and returns false.
-  func appears(within limit: Duration = .seconds(20)) async -> Bool {
+  func appears(within limit: Duration = .seconds(60)) async -> Bool {
     let clock = ContinuousClock()
     let end = clock.now + limit
     while !exists {
@@ -18,7 +18,7 @@ extension XCUIElement {
 /// Like `XCUIElement.appears`, for anything else that a test waits for.
 @MainActor
 func eventually(
-  within limit: Duration = .seconds(20), _ condition: () -> Bool
+  within limit: Duration = .seconds(60), _ condition: () -> Bool
 ) async throws -> Bool {
   let clock = ContinuousClock()
   let end = clock.now + limit

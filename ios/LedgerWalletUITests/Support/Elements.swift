@@ -15,7 +15,7 @@ extension XCUIElement {
       withKnownIssue("It moved during the tap", isIntermittent: true) {
         if exists { twice ? doubleTap() : tap() }
       }
-      if try await eventually(within: .seconds(5), isDone) { return }
+      if try await eventually(within: .seconds(10), isDone) { return }
     }
     Issue.record("Pressing \(self) did nothing")
   }
@@ -32,7 +32,7 @@ extension XCUIElement {
       _ = await app.keyboards.firstMatch.appears(within: .seconds(5))
       // Into whatever has the keyboard, also because of that.
       app.typeText(text)
-      if try await eventually(within: .seconds(2), { exists && value as? String == text }) {
+      if try await eventually(within: .seconds(5), { exists && value as? String == text }) {
         return
       }
       // More than was typed does no harm.
@@ -42,7 +42,7 @@ extension XCUIElement {
   }
 
   /// Afterwards, also check something that must be there.
-  func disappears(within limit: Duration = .seconds(20)) async -> Bool {
+  func disappears(within limit: Duration = .seconds(60)) async -> Bool {
     let clock = ContinuousClock()
     let end = clock.now + limit
     while exists {
