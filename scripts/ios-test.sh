@@ -17,11 +17,15 @@ case "${IOS_PART:-all}" in
   *) echo "IOS_PART must be 1 or 2." >&2; exit 1 ;;
 esac
 
-status=0
 # One simulator and not a copy of it for each target: copies make a slow machine slower.
-xcodebuild test -quiet -parallel-testing-enabled NO ${tests[@]+"${tests[@]}"} -project LedgerWallet.xcodeproj -scheme LedgerWallet \
-  -destination "${IOS_DEVICE:-platform=iOS Simulator,name=iPhone 17}" \
-  -derivedDataPath DerivedData -resultBundlePath "$result" || status=$?
+run_tests() {
+  xcodebuild test -quiet -parallel-testing-enabled NO -project LedgerWallet.xcodeproj \
+    -scheme LedgerWallet -destination "${IOS_DEVICE:-platform=iOS Simulator,name=iPhone 17}" \
+    -derivedDataPath DerivedData "$@"
+}
+
+status=0
+run_tests -resultBundlePath "$result" ${tests[@]+"${tests[@]}"} || status=$?
 
 [ -d "$result" ] || { echo "No test result was written." >&2; exit 1; }
 xcrun xcresulttool get test-results tests --path "$result" | TARGETS=$targets python3 -c '
@@ -47,13 +51,37 @@ for target in os.environ["TARGETS"].split():
     missing |= not counts[target]["Passed"]
 sys.exit("A test target did not run." if missing else 0)
 '
-if [ "$status" != 0 ]; then
-  # xcodebuild only names the tests that failed.
-  xcrun xcresulttool get test-results summary --path "$result" | python3 -c '
+[ "$status" != 0 ] || exit 0
+
+# Prints why tests failed, which xcodebuild doesn't. On a slow machine, Xcode sometimes loses the
+# simulator. If that is the reason for every failure, the tests to repeat go to the file. A wrong
+# result is never repeated: a fault that only shows now and then would be hidden.
+repeat=DerivedData/repeat.txt
+xcrun xcresulttool get test-results summary --path "$result" | python3 -c '
+import json, re, sys
+
+lost = re.compile(
+    r"^Issue recorded: (Failed to get matching snapshots: .*kAXError|Failed to terminate com\.ledgerwallet\.app)")
+failures = json.load(sys.stdin)["testFailures"]
+for failure in failures:
+    print(failure["testIdentifierString"] + ": " + failure["failureText"])
+only_lost = all(lost.match(failure["failureText"]) for failure in failures)
+with open(sys.argv[1], "w") as file:
+    for failure in failures if only_lost else []:
+        print(failure["targetName"] + "/" + failure["testIdentifierString"], file=file)
+' "$repeat"
+[ -s "$repeat" ] || exit "$status"
+
+echo "Xcode lost the simulator. Repeating only these tests, once."
+again=()
+while read -r test; do again+=("-only-testing:$test"); done < "$repeat"
+result=DerivedData/repeat.xcresult
+rm -rf "$result"
+run_tests -resultBundlePath "$result" "${again[@]}" || { echo "Failed again." >&2; exit 1; }
+xcrun xcresulttool get test-results summary --path "$result" | python3 -c '
 import json, sys
 
-for failure in json.load(sys.stdin)["testFailures"]:
-    print(failure["testIdentifierString"] + ": " + failure["failureText"])
-'
-fi
-exit "$status"
+passed, expected = json.load(sys.stdin)["passedTests"], int(sys.argv[1])
+print(f"Repeated: {passed} of {expected} passed")
+sys.exit(passed != expected)
+' "${#again[@]}"
