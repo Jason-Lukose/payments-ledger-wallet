@@ -68,6 +68,12 @@ struct ContractTests {
 
   /// Decodes the smallest answer that the document allows, and one for each value of each enum with
   /// every field present. In the full ones no optional may be nil: then the app has a wrong name.
+  @MainActor @Test func theMostThatCanBeAddedIsWhatTheAPIAccepts() {
+    let maximum = value(
+      "components", "schemas", "DepositRequest", "properties", "amountMinor", "maximum")
+    #expect(maximum as? Int64 == AddMoney.maximumMinorUnits)
+  }
+
   private func check<Answer: Decodable>(_ type: Answer.Type, _ schema: String) throws {
     let decoder = WalletAPI.decoder
     let smallest = try example(schema, full: false, choice: 0)

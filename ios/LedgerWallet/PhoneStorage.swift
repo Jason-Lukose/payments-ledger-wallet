@@ -22,10 +22,14 @@ struct PhoneStorage {
         let settings = UserDefaults(suiteName: "screen-test-" + name)
       else { return nil }
       settings.set(true, forKey: "signedIn")
-      let tokens = Tokens(
-        accessToken: "fake", accessTokenExpiry: .distantFuture, refreshToken: "fake")
+      // In the Keychain, so that a restart without a network still knows whose wallet this is.
+      let tokens = KeychainTokenStore(service: "screen-test-" + name)
+      if (try? tokens.load()) == nil {
+        try? tokens.save(
+          Tokens(accessToken: "fake", accessTokenExpiry: .distantFuture, refreshToken: "fake"))
+      }
       return PhoneStorage(
-        tokens: InMemoryTokenStore(tokens),
+        tokens: tokens,
         folder: URL.temporaryDirectory.appending(path: "ScreenTests/" + name), settings: settings)
     }
   #endif
