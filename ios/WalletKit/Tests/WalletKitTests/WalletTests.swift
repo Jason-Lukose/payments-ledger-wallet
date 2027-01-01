@@ -114,6 +114,8 @@ struct WalletTests {
     await model.wallet?.account.refresh()
     let payment = try await unfinishedPayment(model)
     let old = try #require(model.wallet)
+    await old.activity.update()
+    #expect(!old.activity.items.isEmpty)
     await model.signOut()
 
     #expect(model.wallet == nil)
@@ -122,6 +124,7 @@ struct WalletTests {
     #expect(try cachedFiles().isEmpty)
     #expect(old.payments.current == nil)
     #expect(old.account.snapshot == nil)
+    #expect(old.activity.items.isEmpty)
     #expect(try await store.payment(of: alice.account)?.id == payment)
   }
 

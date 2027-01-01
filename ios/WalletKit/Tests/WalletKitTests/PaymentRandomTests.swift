@@ -262,7 +262,7 @@ private final class Story {
 }
 
 /// The same seed always gives the same numbers (SplitMix64).
-private final class Dice: Sendable {
+final class Dice: Sendable {
   private struct Generator: RandomNumberGenerator {
     var state: UInt64
     mutating func next() -> UInt64 {
