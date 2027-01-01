@@ -176,7 +176,8 @@ Each wave gets its own pull request, merged with a merge commit after your appro
 |---|---|---|
 | Our own small sign-in code on Apple's browser sheet | The AppAuth library | We must get PKCE and `state` right ourselves. The code is short, and tested against real Keycloak |
 | API types written by hand, checked against `openapi.json` | Generated code | A new field needs a manual change. The check catches a renamed or missing one |
-| UI tests in CI use the fake server | The real backend in CI | A difference between the two could hide a bug. The `openapi.json` check and `make ios-e2e`, run on this Mac, cover that. GitHub's Mac runners can't run our Docker containers |
+| UI tests run on this Mac before each merge, against the fake server. GitHub runs only the package and app tests | All UI tests on GitHub | GitHub's Macs kept losing the simulator: 1 to 5 screen tests failed in a run for that reason. The cost: GitHub alone no longer notices a broken screen |
+| UI tests use the fake server | The real backend | A difference between the two could hide a bug. The `openapi.json` check and `make ios-e2e`, run on this Mac, cover that. GitHub's Mac runners can't run our Docker containers |
 | One unfinished payment at a time (C1) | A queue | During an outage, nothing else can be sent. It couldn't arrive anyway |
 
 ## Risks
