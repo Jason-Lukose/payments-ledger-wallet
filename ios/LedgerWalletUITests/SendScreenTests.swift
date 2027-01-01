@@ -58,6 +58,8 @@ struct SendScreenTests {
     try await type(amount, into: test.app.textFields["Amount"], test.app.keyboards.firstMatch)
     let confirm = test.app.buttons["Send $\(amount)"]
     try await tap(test.app.buttons["Review"], until: { confirm.exists })
+    // While the keyboard slides away, the button moves, and a tap can miss it.
+    #expect(await test.app.keyboards.firstMatch.disappears())
     return confirm
   }
 
@@ -130,7 +132,7 @@ struct SendScreenTests {
     try await confirm.press()
 
     let isSending = await shows("Sending…", test)
-    let claimsSuccess = has("Sent", test)
+    let claimsSuccess = has("The payment went through.", test)
     let canBeCancelled = test.app.buttons["Cancel"].exists || test.app.buttons["Done"].exists
     goOn()
     #expect(isSending)
@@ -147,7 +149,8 @@ struct SendScreenTests {
 
     #expect(await shows("We don't know yet whether this payment went through.", test))
     #expect(!has("Not sent", test))
-    #expect(!has("Sent", test))
+    // Not "Sent": a row of activity behind the sheet may already say that, from the server's record.
+    #expect(!has("The payment went through.", test))
     #expect(!test.app.buttons["Cancel"].exists)
     #expect(await shows("The payment went through.", test))
     expectOnePayment(test)
@@ -202,7 +205,8 @@ struct SendScreenTests {
     // The question belongs to iOS, not to the app.
     let question = XCUIApplication(bundleIdentifier: "com.apple.LocalAuthenticationUIService")
     let cancel = question.buttons["Cancel"]
-    try await tap(cancel, until: { !cancel.exists })
+    // Not until `cancel` is gone: it can briefly seem so without having been tapped.
+    try await tap(cancel, until: { has("Not confirmed. Nothing was sent.", test) })
 
     #expect(await shows("Not confirmed. Nothing was sent.", test))
     #expect(!test.server.with { $0.requests }.contains("POST /v1/transfers"))
