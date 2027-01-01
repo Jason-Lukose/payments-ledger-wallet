@@ -35,7 +35,7 @@ struct BrowserSignIn {
     let code = try Self.code(in: callback, state: state)
     do {
       return try await server.tokens(forCode: code, verifier: pkce.verifier)
-    } catch TokenError.notSent, TokenError.noAnswer {
+    } catch TokenError.noAnswer {
       throw SignInError.noAnswer
     } catch {
       throw SignInError.failed

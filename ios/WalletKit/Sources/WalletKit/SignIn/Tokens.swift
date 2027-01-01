@@ -7,9 +7,6 @@ public struct Tokens: Codable, Equatable, Sendable {
   public let accessTokenExpiry: Date
   /// Buys the next pair of tokens, once.
   public let refreshToken: String
-  /// True from just before the refresh token is sent. Keycloak may have used it up, even if its
-  /// answer never came, so it is never sent again. Saved too, in case the app is killed meanwhile.
-  public internal(set) var refreshTokenMayBeUsed = false
 
   public init(accessToken: String, accessTokenExpiry: Date, refreshToken: String) {
     self.accessToken = accessToken

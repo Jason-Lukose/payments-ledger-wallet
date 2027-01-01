@@ -100,19 +100,20 @@ struct SessionTests {
 
   // MARK: - Failures
 
-  @Test func withoutNetworkTheUserStaysSignedIn() async throws {
-    keycloak.fail("token", .unreachable(.notConnectedToInternet))
+  /// The request never arrived, so the refresh token is still good.
+  @Test(arguments: [URLError.Code.notConnectedToInternet, .timedOut, .networkConnectionLost])
+  func aRefreshThatNeverArrivedIsRepeated(code: URLError.Code) async throws {
+    keycloak.fail("token", .unreachable(code))
     await #expect(throws: APIError.noAnswer) { try await session.replacement(for: "access-1") }
     #expect(store.load()?.refreshToken == "refresh-1")
-    #expect(store.load()?.refreshTokenMayBeUsed == false)
 
-    // Nothing was sent, so the same refresh token is still good.
     #expect(try await session.replacement(for: "access-1") == "access-2")
+    #expect(store.load()?.refreshToken == "refresh-2")
   }
 
-  /// Keycloak did refresh, so "refresh-1" is used up. Nobody can know that, so it isn't sent again.
+  /// Keycloak did refresh, so "refresh-1" is used up. Only asking again can show that.
   @Test(arguments: [URLError.Code.timedOut, .networkConnectionLost])
-  func aLostAnswerNeverSendsTheRefreshTokenAgain(code: URLError.Code) async throws {
+  func aRefreshWhoseAnswerWasLostEndsInSignIn(code: URLError.Code) async throws {
     keycloak.fail("token", .lostAnswer(code))
     await #expect(throws: APIError.noAnswer) { try await session.replacement(for: "access-1") }
     // Still signed in for as long as the access token lasts.
@@ -121,25 +122,16 @@ struct SessionTests {
     await #expect(throws: APIError.signInNeeded) {
       try await session.replacement(for: "access-1")
     }
-    #expect(refreshes == 1)
+    #expect(refreshes == 2)
     #expect(store.load() == nil)
   }
 
-  @Test func aRefreshTokenIsNotSentAgainAfterARestart() async throws {
-    let gate = keycloak.hold("token")
-    let caller = await callers(1)[0]
-    await gate.arrival()
-    // The app is killed here. All that is left is what was saved.
+  @Test func anAppKilledDuringARefreshTriesTheSavedTokenAgain() async throws {
+    keycloak.fail("token", .unreachable(.networkConnectionLost))
+    _ = try? await session.replacement(for: "access-1")
     let saved = try #require(store.load())
-    let restarted = Session(
-      tokens: saved, store: InMemoryTokenStore(saved), server: server, now: clock.now)
-
-    await #expect(throws: APIError.signInNeeded) {
-      try await restarted.replacement(for: "access-1")
-    }
-    #expect(refreshes == 1)
-    gate.open()
-    _ = try await caller.value
+    let restarted = Session(tokens: saved, store: store, server: server, now: clock.now)
+    #expect(try await restarted.replacement(for: "access-1") == "access-2")
   }
 
   @Test func aRefusedRefreshAsksForSignIn() async throws {
@@ -162,6 +154,8 @@ struct SessionTests {
       try await session.replacement(for: "access-1")
     }
     #expect(try await session.current() == "access-1")
+    // The next attempt works.
+    #expect(try await session.replacement(for: "access-1") == "access-2")
   }
 
   // MARK: - After the end

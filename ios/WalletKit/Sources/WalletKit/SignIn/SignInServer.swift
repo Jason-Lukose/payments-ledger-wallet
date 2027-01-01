@@ -2,9 +2,7 @@ import Foundation
 
 /// Why Keycloak gave no tokens.
 enum TokenError: Error, Equatable {
-  /// The request never left the phone, so whatever it carried is still unused.
-  case notSent
-  /// The connection was lost or too slow. Keycloak may have carried out the request.
+  /// The connection failed or was too slow. Keycloak may have carried out the request.
   case noAnswer
   /// Keycloak says that the code or refresh token is no longer valid.
   case invalidGrant
@@ -70,8 +68,6 @@ public struct SignInServer: Sendable {
     let response: HTTPURLResponse
     do {
       (data, response) = try await transport.send(form("token", fields))
-    } catch let error as URLError where Self.neverSent.contains(error.code) {
-      throw .notSent
     } catch {
       throw .noAnswer
     }
@@ -99,14 +95,6 @@ public struct SignInServer: Sendable {
       accessTokenExpiry: now().addingTimeInterval(TimeInterval(success.expires_in)),
       refreshToken: success.refresh_token)
   }
-
-  /// Failures from before the first byte of a request can be sent.
-  private static let neverSent: Set<URLError.Code> = [
-    .notConnectedToInternet, .dataNotAllowed, .internationalRoamingOff, .cannotFindHost,
-    .dnsLookupFailed, .cannotConnectToHost, .secureConnectionFailed, .serverCertificateUntrusted,
-    .serverCertificateHasBadDate, .serverCertificateNotYetValid,
-    .serverCertificateHasUnknownRoot, .appTransportSecurityRequiresSecureConnection,
-  ]
 
   /// Secrets go in the body. An address may end up in the log of a server or proxy.
   private func form(_ endpoint: String, _ fields: [(String, String)]) -> URLRequest {

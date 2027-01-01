@@ -64,33 +64,20 @@ public actor Session: AccessTokens {
     return tokens.accessToken
   }
 
+  /// After a lost or unreadable answer the session keeps its refresh token and sends it again when
+  /// a token is next needed. If the first request never arrived, that works. If it did, the token is
+  /// used up: Keycloak says `invalid_grant`, and the person signs in again. Giving up at once would
+  /// ask for that every time.
   private func refresh() async throws {
     defer { refreshing = nil }
     guard let old = tokens else { return }
-    guard !old.refreshTokenMayBeUsed else {
-      _ = end()
-      throw APIError.signInNeeded
-    }
-
-    var sent = old
-    sent.refreshTokenMayBeUsed = true
-    // Nothing was sent if this fails, and the next caller can try again.
-    guard (try? store.save(sent)) != nil else { throw APIError.noAnswer }
-    tokens = sent
     do {
       let new = try await server.tokens(forRefreshToken: old.refreshToken)
       // Signed out meanwhile: these tokens must not reach the store.
       guard tokens != nil else { return }
       // Saved before anyone uses them. If saving fails, the user can continue until the app closes.
-      // The old tokens in the store are marked as used, so they do no harm.
       try? store.save(new)
       tokens = new
-    } catch .notSent {
-      if tokens != nil {
-        tokens = old
-        try? store.save(old)
-      }
-      throw APIError.noAnswer
     } catch .noAnswer {
       throw APIError.noAnswer
     } catch .invalidGrant {
