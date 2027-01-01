@@ -9,24 +9,29 @@ struct ActivityRow: View {
   @ScaledMetric private var iconWidth: CGFloat = 28
 
   var body: some View {
-    HStack(spacing: 12) {
-      Image(systemName: item.symbol)
-        .foregroundStyle(.tint)
-        .frame(width: iconWidth)
-      // Large text needs the whole width, so the amount goes below.
+    Group {
+      // Large text needs the whole width.
       if textSize.isAccessibilitySize {
         VStack(alignment: .leading) {
+          icon
           description
           amount
         }
       } else {
-        description
-        Spacer()
-        amount
+        HStack(spacing: 12) {
+          icon.frame(width: iconWidth)
+          description
+          Spacer()
+          amount
+        }
       }
     }
     .accessibilityElement(children: .ignore)
     .accessibilityLabel(item.spoken)
+  }
+
+  private var icon: some View {
+    Image(systemName: item.symbol).foregroundStyle(.tint)
   }
 
   private var description: some View {

@@ -54,7 +54,9 @@ struct ActivityDetailView: View {
           .font(.largeTitle.bold())
           .lineLimit(1)
           .minimumScaleFactor(0.5)
-        Text(detail.item.kind).foregroundStyle(.secondary)
+        Text(detail.item.kind)
+          .foregroundStyle(.secondary)
+          .multilineTextAlignment(.center)
       }
       .frame(maxWidth: .infinity)
       // Otherwise the line below would start where the centred text does.

@@ -27,6 +27,7 @@ struct ActivityView: View {
     }
     .refreshable { await list.reload() }
     .navigationTitle("Activity")
+    .navigationSubtitle(list.filter == .all ? Text(verbatim: "") : Text(list.filter.name))
     .navigationDestination(for: ActivityItem.self) { item in
       ActivityDetailView(detail: list.detail(of: item))
     }
