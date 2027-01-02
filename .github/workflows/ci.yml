@@ -55,8 +55,11 @@ jobs:
 
   ios:
     runs-on: xcode-27
-    timeout-minutes: 25
+    # These machines are slow, and some much slower than others.
+    timeout-minutes: 30
     env:
+      # The screen tests run on a developer's Mac before each merge: see scripts/ios-test.sh.
+      IOS_PART: fast
       # The runner's default is an older Xcode 27.
       DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
     steps:

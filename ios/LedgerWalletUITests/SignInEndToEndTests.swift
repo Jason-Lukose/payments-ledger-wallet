@@ -29,7 +29,7 @@ struct SignInEndToEndTests {
     Issue.record("Typing into \(field.label) kept losing letters")
   }
 
-  @Test func signInSignOutAndBeAskedForThePasswordAgain() throws {
+  @Test func signInSignOutAndBeAskedForThePasswordAgain() async throws {
     let app = XCUIApplication()
     // Start signed out, whatever an earlier test left behind.
     app.launchArguments = ["-signedIn", "NO"]
@@ -40,19 +40,19 @@ struct SignInEndToEndTests {
     app.launch()
 
     let signIn = app.buttons["Sign in"]
-    try #require(signIn.waitForExistence(timeout: 20))
+    try #require(await signIn.appears(within: .seconds(20)))
     signIn.tap()
 
     // The page is Keycloak's, inside the sheet.
     let page = app.webViews.firstMatch
     let username = page.textFields.firstMatch
     let password = page.secureTextFields.firstMatch
-    try #require(username.waitForExistence(timeout: 60), "Keycloak's page did not open")
+    try #require(await username.appears(within: .seconds(60)), "Keycloak's page did not open")
     // A tap is lost while the sheet is still moving.
     let keyboard = app.keyboards.firstMatch
     for _ in 0..<5 where !keyboard.exists {
       username.tap()
-      _ = keyboard.waitForExistence(timeout: 5)
+      _ = await keyboard.appears(within: .seconds(5))
     }
     try type("alice", into: username)
     // The keyboard covers the password field, so go there with the Tab key.
@@ -60,15 +60,18 @@ struct SignInEndToEndTests {
     try type(try setting("E2E_ALICE_PASSWORD"), into: password)
     password.typeText("\n")
 
-    try #require(app.staticTexts["Signed in as Alice Example"].waitForExistence(timeout: 30))
+    let settings = app.tabBars.buttons["Settings"]
+    try #require(await settings.appears(within: .seconds(30)))
+    settings.tap()
+    try #require(await app.staticTexts["Signed in as Alice Example"].appears(within: .seconds(10)))
 
     app.buttons["Sign out"].tap()
-    try #require(signIn.waitForExistence(timeout: 10))
+    try #require(await signIn.appears(within: .seconds(10)))
     #expect(!app.staticTexts["Signed in as Alice Example"].exists)
 
     // Nobody can continue as Alice without the password.
     signIn.tap()
-    #expect(password.waitForExistence(timeout: 60))
+    #expect(await password.appears(within: .seconds(60)))
     #expect(username.value as? String != "alice")
   }
 }

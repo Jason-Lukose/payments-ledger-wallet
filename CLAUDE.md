@@ -78,6 +78,8 @@ How money moves, all in one database transaction:
 - **Data:** synthetic only. No secrets, tokens, or personal data in Git, logs, or screenshots.
 - **Commits:** small, imperative subject, one idea each. Work on a branch and merge by pull request.
 - **Public repo:** `PROJECT_REQUIREMENTS.md` is private planning material and stays out of Git.
+- **Screen tests:** GitHub runs only the fast iOS tests. Run `make ios-test` and `make ios-e2e` on a Mac before
+  each merge, and put the results in the pull request.
 - **Milestones:** one at a time. Update this file at the end of each.
 
 ## Decisions

@@ -35,9 +35,10 @@ public final class Payments {
   private static let longestRetryAfter: Duration = .seconds(5 * 60)
 
   private let owner: UUID
-  private let api: WalletAPI
+  // `SendModel` reads these two, so that looking someone up and paying them is one sign-in.
+  let api: WalletAPI
+  let limit: ApprovalLimit
   private let storage: any PaymentStorage
-  private let limit: ApprovalLimit
   private let approver: any Approver
   private let connectivity: any Connectivity
   private let timing: RetryTiming

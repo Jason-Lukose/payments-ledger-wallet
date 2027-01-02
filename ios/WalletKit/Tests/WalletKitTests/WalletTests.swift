@@ -12,6 +12,7 @@ private let bob = User(username: "bob")
 struct WalletTests {
   let time = FakeTime()
   let keycloak = FakeKeycloak()
+  let network = FakeConnectivity()
   let server: FakeServer
   let tokens = InMemoryTokenStore()
   let folder = Phone.newFolder()
@@ -34,7 +35,7 @@ struct WalletTests {
       server: SignInServer(issuer: local, transport: backend, now: now), apiURL: local,
       transport: backend, browser: FakeBrowser(), store: tokens, walletStore: store,
       limit: ApprovalLimit(defaults: .inMemory(), approver: FakeApprover()),
-      connectivity: FakeConnectivity(), defaults: defaults, now: now)
+      connectivity: network, defaults: defaults, now: now)
     model.retryTiming = time.timing()
     await model.start()
     return model
@@ -85,6 +86,18 @@ struct WalletTests {
     #expect(server.movements.map(\.key) == [payment.uuidString])
   }
 
+  @Test func whenTheNetworkReturnsPaymentsArePossibleAgain() async throws {
+    let wallet = try #require(try await signIn().wallet)
+    network.set(online: false)
+    server.setDown(true)
+    await wallet.account.refresh()
+    #expect(wallet.obstacle == .offline)
+
+    server.setDown(false)
+    network.set(online: true)
+    try await until("the account was read again") { wallet.obstacle == nil }
+  }
+
   @Test func aRefreshKeepsTheProfile() async throws {
     let model = try await signIn()
     keycloak.expireAccessTokens()
@@ -114,6 +127,8 @@ struct WalletTests {
     await model.wallet?.account.refresh()
     let payment = try await unfinishedPayment(model)
     let old = try #require(model.wallet)
+    await old.activity.update()
+    #expect(!old.activity.items.isEmpty)
     await model.signOut()
 
     #expect(model.wallet == nil)
@@ -122,6 +137,7 @@ struct WalletTests {
     #expect(try cachedFiles().isEmpty)
     #expect(old.payments.current == nil)
     #expect(old.account.snapshot == nil)
+    #expect(old.activity.items.isEmpty)
     #expect(try await store.payment(of: alice.account)?.id == payment)
   }
 

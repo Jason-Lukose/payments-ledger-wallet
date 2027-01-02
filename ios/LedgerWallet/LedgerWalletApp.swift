@@ -4,13 +4,14 @@ import WalletKit
 @main
 struct LedgerWalletApp: App {
   /// Nil if the payments on this phone can't be read.
-  @State private var signIn = try? Self.makeSignIn()
+  @State private var signIn: SignInModel?
+  @State private var limit: ApprovalLimit
   @Environment(\.scenePhase) private var phase
 
   var body: some Scene {
     WindowGroup {
       if let signIn {
-        StartView(signIn: signIn)
+        RootView(signIn: signIn, limit: limit)
           .task { await signIn.start() }
           .onChange(of: phase) { _, phase in
             if phase == .active {
@@ -27,13 +28,22 @@ struct LedgerWalletApp: App {
     }
   }
 
-  private static func makeSignIn() throws -> SignInModel {
+  init() {
+    let phone = PhoneStorage.forThisLaunch()
+    let limit = ApprovalLimit(defaults: phone.settings)
+    _limit = State(initialValue: limit)
+    _signIn = State(initialValue: try? Self.makeSignIn(phone, limit))
+  }
+
+  private static func makeSignIn(
+    _ phone: PhoneStorage, _ limit: ApprovalLimit
+  ) throws -> SignInModel {
     let servers = Servers()
     let transport = NetworkTransport()
     return SignInModel(
       server: SignInServer(issuer: servers.signIn, transport: transport),
       apiURL: servers.api, transport: transport, browser: SystemBrowser(),
-      store: KeychainTokenStore(), walletStore: try WalletStore.open(), limit: ApprovalLimit(),
-      connectivity: NetworkConnectivity())
+      store: phone.tokens, walletStore: try WalletStore.open(in: phone.folder), limit: limit,
+      connectivity: NetworkConnectivity(), defaults: phone.settings)
   }
 }
